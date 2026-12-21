@@ -35,12 +35,17 @@ export default function HomePage() {
   const [languageMode, setLanguageMode] = useState("auto");
   const [customLanguage, setCustomLanguage] = useState("");
   const [isLoading, setIsLoading] = useState(false);
+
+  // Ihora ifunze iyo winjiye (nk'uko ChatGPT imera) kugeza uyemeje
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [showHistoryModal, setShowHistoryModal] = useState(false);
+
   const [installPrompt, setInstallPrompt] = useState(null);
   const [attachedFile, setAttachedFile] = useState(null);
 
   const messagesEndRef = useRef(null);
   const fileInputRef = useRef(null);
+  const inputRef = useRef(null);
 
   useEffect(() => {
     try {
@@ -74,6 +79,14 @@ export default function HomePage() {
     return () => window.removeEventListener("beforeinstallprompt", handleBeforeInstall);
   }, []);
 
+  // Focus ihita ijya ku mwanya wo kwandikamo iyo winjiye
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      inputRef.current?.focus();
+    }, 100);
+    return () => clearTimeout(timer);
+  }, [activeChatId]);
+
   const activeChat = useMemo(
     () => chats.find((c) => c.id === activeChatId) || chats[0],
     [chats, activeChatId]
@@ -82,9 +95,7 @@ export default function HomePage() {
   const filteredChats = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return chats;
-    return chats.filter((c) =>
-      (c.title || "").toLowerCase().includes(q)
-    );
+    return chats.filter((c) => (c.title || "").toLowerCase().includes(q));
   }, [chats, searchQuery]);
 
   useEffect(() => {
@@ -97,6 +108,15 @@ export default function HomePage() {
     setChats((prev) => [newChat, ...prev]);
     setActiveChatId(id);
     setSidebarOpen(false);
+    setShowHistoryModal(false);
+    setTimeout(() => inputRef.current?.focus(), 60);
+  }
+
+  function selectChat(chatId) {
+    setActiveChatId(chatId);
+    setSidebarOpen(false);
+    setShowHistoryModal(false);
+    setTimeout(() => inputRef.current?.focus(), 60);
   }
 
   async function handleInstallApp() {
@@ -193,10 +213,7 @@ export default function HomePage() {
       if (contentType.includes("application/json")) {
         const data = await res.json();
         const reply =
-          data.reply ||
-          data.text ||
-          data.message ||
-          "Aucune réponse reçue.";
+          data.reply || data.text || data.message || "Aucune réponse reçue.";
         updateAssistantMessage(currentChatId, assistantId, reply);
       } else if (res.body) {
         const reader = res.body.getReader();
@@ -240,21 +257,23 @@ export default function HomePage() {
     navigator.clipboard?.writeText(text || "");
   }
 
+  const savedChatsCount = chats.filter((c) => c.messages.length > 0).length;
+
   return (
     <div className="flex min-h-dvh w-full overflow-x-hidden bg-[#0f0f10] text-zinc-100">
-      {/* Backdrop kuri telefone iyo sidebar ifunguye */}
+      {/* Backdrop iyo sidebar ifunguwe */}
       {sidebarOpen && (
         <button
           type="button"
           aria-label="Fermer le menu"
           onClick={() => setSidebarOpen(false)}
-          className="fixed inset-0 z-30 bg-black/60 md:hidden"
+          className="fixed inset-0 z-30 bg-black/60"
         />
       )}
 
-      {/* Sidebar */}
+      {/* Sidebar igaragara gusa iyo uyifunguye */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-72 max-w-[82vw] flex-col border-r border-zinc-800 bg-[#141416] transition-transform duration-200 md:static md:w-72 md:max-w-none md:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-40 flex w-72 max-w-[85vw] flex-col border-r border-zinc-800 bg-[#141416] transition-transform duration-200 ${
           sidebarOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
@@ -269,7 +288,7 @@ export default function HomePage() {
           <button
             type="button"
             onClick={() => setSidebarOpen(false)}
-            className="rounded-lg border border-zinc-700 px-2.5 py-2 text-sm md:hidden"
+            className="rounded-lg border border-zinc-700 px-2.5 py-2 text-sm hover:bg-zinc-800"
             aria-label="Fermer"
           >
             ✕
@@ -291,10 +310,7 @@ export default function HomePage() {
             <button
               key={chat.id}
               type="button"
-              onClick={() => {
-                setActiveChatId(chat.id);
-                setSidebarOpen(false);
-              }}
+              onClick={() => selectChat(chat.id)}
               className={`w-full truncate rounded-lg px-3 py-2 text-left text-sm ${
                 chat.id === activeChat.id
                   ? "bg-zinc-800 text-white"
@@ -315,30 +331,86 @@ export default function HomePage() {
         </div>
       </aside>
 
-      {/* Igice gikuru cy'ibiganiro */}
+      {/* Modal y'ibiganiro byashize — ifunguka ari uko ubyemeje */}
+      {showHistoryModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <div className="flex max-h-[80vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-zinc-700 bg-[#151518]">
+            <div className="flex items-center justify-between border-b border-zinc-800 px-4 py-3">
+              <h2 className="text-sm font-semibold sm:text-base">
+                Discussions enregistrées ({chats.length})
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowHistoryModal(false)}
+                className="rounded-lg border border-zinc-700 px-2.5 py-1 text-xs hover:bg-zinc-800"
+              >
+                Fermer
+              </button>
+            </div>
+            <div className="flex-1 space-y-2 overflow-y-auto p-3">
+              {chats.map((chat) => (
+                <button
+                  key={chat.id}
+                  type="button"
+                  onClick={() => selectChat(chat.id)}
+                  className={`flex w-full items-center justify-between rounded-xl border px-3.5 py-2.5 text-left text-sm ${
+                    chat.id === activeChat.id
+                      ? "border-zinc-500 bg-zinc-800 text-white"
+                      : "border-zinc-800 bg-zinc-900/70 text-zinc-200 hover:bg-zinc-800"
+                  }`}
+                >
+                  <span className="truncate pr-3">
+                    {chat.title || "Nouvelle discussion"}
+                  </span>
+                  <span className="shrink-0 text-xs text-zinc-400">
+                    {chat.messages.length} msg
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Igice gikuru: gitangira cyose kihariye ku kwandika no kuganira */}
       <div className="flex min-w-0 flex-1 flex-col overflow-x-hidden">
-        {/* Header */}
-        <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 bg-[#0f0f10]/95 px-3 py-2.5 backdrop-blur sm:px-4">
+        {/* Header nto igaragara nk'iya ChatGPT */}
+        <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 bg-[#0f0f10]/95 px-3 py-2.5 backdrop-blur sm:px-4">
           <div className="flex min-w-0 items-center gap-2">
             <button
               type="button"
               onClick={() => setSidebarOpen(true)}
-              className="shrink-0 rounded-lg border border-zinc-700 px-2.5 py-1.5 text-sm hover:bg-zinc-800 md:hidden"
+              className="shrink-0 rounded-lg border border-zinc-700 px-2.5 py-1.5 text-sm hover:bg-zinc-800"
               aria-label="Ouvrir le menu"
             >
               ☰
             </button>
-            <h1 className="truncate text-base font-semibold sm:text-lg">
+            <button
+              type="button"
+              onClick={createNewChat}
+              className="shrink-0 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium hover:bg-zinc-800 sm:text-sm"
+            >
+              + Nouveau
+            </button>
+            <h1 className="truncate text-sm font-semibold sm:text-base">
               Edmond AI
             </h1>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowHistoryModal(true)}
+              className="shrink-0 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium hover:bg-zinc-800 sm:text-sm"
+            >
+              Historique ({savedChatsCount})
+            </button>
+
             <select
               value={languageMode}
               onChange={(e) => setLanguageMode(e.target.value)}
               aria-label="Langue de réponse"
-              className="max-w-[175px] rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-100 outline-none sm:max-w-none sm:text-sm"
+              className="max-w-[155px] rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-xs text-zinc-100 outline-none sm:max-w-none sm:text-sm"
             >
               {LANGUAGES.map((lang) => (
                 <option key={lang.value} value={lang.value}>
@@ -352,8 +424,8 @@ export default function HomePage() {
                 type="text"
                 value={customLanguage}
                 onChange={(e) => setCustomLanguage(e.target.value)}
-                placeholder="Ex: Kirundi, Arabe..."
-                className="w-32 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs outline-none sm:w-40 sm:text-sm"
+                placeholder="Ex: Kirundi..."
+                className="w-28 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs outline-none sm:w-36 sm:text-sm"
               />
             )}
 
@@ -373,12 +445,14 @@ export default function HomePage() {
         <main className="flex-1 overflow-y-auto overflow-x-hidden px-3 py-5 sm:px-6">
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
             {activeChat.messages.length === 0 ? (
-              <div className="rounded-2xl border border-zinc-800 bg-[#161618] p-5 text-center sm:p-8">
-                <h2 className="text-xl font-semibold sm:text-2xl">
-                  Bienvenue sur Edmond AI
+              <div className="my-auto flex flex-col items-center justify-center py-10 text-center">
+                <h2 className="text-2xl font-semibold sm:text-3xl">
+                  Que puis-je faire pour vous ?
                 </h2>
-                <p className="mt-2 text-sm leading-relaxed text-zinc-400 sm:text-base">
-                  Posez votre question dans la langue de votre choix. L&apos;interface reste en français et l&apos;IA répond dans la langue de votre message.
+                <p className="mt-2 max-w-md text-sm text-zinc-400">
+                  Écrivez directement ci-dessous. Vos anciennes discussions restent cachées jusqu&apos;à ce que vous cliquierz sur{" "}
+                  <span className="text-zinc-200">Historique</span> ou{" "}
+                  <span className="text-zinc-200">☰</span>.
                 </p>
               </div>
             ) : (
@@ -433,7 +507,7 @@ export default function HomePage() {
           </div>
         </main>
 
-        {/* Zone yo kwandikamo */}
+        {/* Zone yo kwandikamo — ihora yiteguye nk'iya ChatGPT */}
         <footer className="border-t border-zinc-800 bg-[#0f0f10] px-3 py-3 sm:px-6">
           <form
             onSubmit={(e) => {
@@ -458,6 +532,7 @@ export default function HomePage() {
             </button>
 
             <textarea
+              ref={inputRef}
               rows={1}
               value={input}
               onChange={(e) => setInput(e.target.value)}
@@ -468,7 +543,7 @@ export default function HomePage() {
                 }
               }}
               placeholder="Message Edmond AI"
-              className="max-h-36 min-h-[44px] min-w-0 flex-1 resize-y rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2.5 text-sm text-white outline-none focus:border-zinc-500 sm:text-base"
+              className="max-h-36 min-h-[46px] min-w-0 flex-1 resize-y rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2.5 text-sm text-white outline-none focus:border-zinc-500 sm:text-base"
             />
 
             <button
