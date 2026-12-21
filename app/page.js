@@ -4,6 +4,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 const STORAGE_KEY = "edmond_ai_guest_chats_v1";
 
+const AUTHOR_INFO = {
+  name: "Edmond NYISHUYIMANA",
+  email: "nyishuyimanaedmond3@gmail.com",
+  phone: "62515736",
+};
+
 const DEFAULT_CHATS = [
   {
     id: "default-chat",
@@ -100,6 +106,21 @@ export default function HomePage() {
     setInstallPrompt(null);
   }
 
+  function updateAssistantMessage(currentChatId, assistantId, content) {
+    setChats((prev) =>
+      prev.map((c) =>
+        c.id === currentChatId
+          ? {
+              ...c,
+              messages: c.messages.map((m) =>
+                m.id === assistantId ? { ...m, content } : m
+              ),
+            }
+          : c
+      )
+    );
+  }
+
   async function sendMessage(textToSend, retryFromIndex = null) {
     const trimmed = (textToSend ?? input).trim();
     if (!trimmed && !attachedFile) return;
@@ -167,22 +188,17 @@ export default function HomePage() {
         throw new Error(`HTTP ${res.status}`);
       }
 
-      if (!res.body) {
+      const contentType = res.headers.get("content-type") || "";
+
+      if (contentType.includes("application/json")) {
         const data = await res.json();
-        const reply = data.reply || data.text || "";
-        setChats((prev) =>
-          prev.map((c) =>
-            c.id === currentChatId
-              ? {
-                  ...c,
-                  messages: c.messages.map((m) =>
-                    m.id === assistantId ? { ...m, content: reply } : m
-                  ),
-                }
-              : c
-          )
-        );
-      } else {
+        const reply =
+          data.reply ||
+          data.text ||
+          data.message ||
+          "Aucune réponse reçue.";
+        updateAssistantMessage(currentChatId, assistantId, reply);
+      } else if (res.body) {
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let accumulated = "";
@@ -191,38 +207,29 @@ export default function HomePage() {
           const { done, value } = await reader.read();
           if (done) break;
           accumulated += decoder.decode(value, { stream: true });
-          setChats((prev) =>
-            prev.map((c) =>
-              c.id === currentChatId
-                ? {
-                    ...c,
-                    messages: c.messages.map((m) =>
-                      m.id === assistantId ? { ...m, content: accumulated } : m
-                    ),
-                  }
-                : c
-            )
+          updateAssistantMessage(currentChatId, assistantId, accumulated);
+        }
+
+        if (!accumulated.trim()) {
+          updateAssistantMessage(
+            currentChatId,
+            assistantId,
+            "Réponse vide reçue du serveur."
           );
         }
+      } else {
+        const rawText = await res.text();
+        updateAssistantMessage(
+          currentChatId,
+          assistantId,
+          rawText || "Aucune réponse reçue."
+        );
       }
     } catch {
-      setChats((prev) =>
-        prev.map((c) =>
-          c.id === currentChatId
-            ? {
-                ...c,
-                messages: c.messages.map((m) =>
-                  m.id === assistantId
-                    ? {
-                        ...m,
-                        content:
-                          "Une erreur est survenue lors de la réponse. Veuillez réessayer.",
-                      }
-                    : m
-                ),
-              }
-            : c
-        )
+      updateAssistantMessage(
+        currentChatId,
+        assistantId,
+        "Une erreur est survenue lors de la réponse. Veuillez réessayer."
       );
     } finally {
       setIsLoading(false);
@@ -299,9 +306,12 @@ export default function HomePage() {
           ))}
         </div>
 
-        <div className="border-t border-zinc-800 p-3 text-xs text-zinc-400">
+        <div className="space-y-1 border-t border-zinc-800 p-3 text-xs text-zinc-400">
           <p className="font-medium text-zinc-200">Mode invité activé</p>
-          <p className="mt-1">Développé par Edmond NYISHUYIMANA</p>
+          <p className="truncate text-zinc-300">{AUTHOR_INFO.email}</p>
+          <p>
+            Développé par {AUTHOR_INFO.name} • Tél: {AUTHOR_INFO.phone}
+          </p>
         </div>
       </aside>
 
@@ -386,7 +396,10 @@ export default function HomePage() {
                         : "border border-zinc-800 bg-[#161618] text-zinc-100"
                     }`}
                   >
-                    {msg.content || (isLoading && msg.role === "assistant" ? "..." : "")}
+                    {msg.content ||
+                      (isLoading && msg.role === "assistant"
+                        ? "Réflexion en cours..."
+                        : "")}
                   </div>
 
                   {msg.role === "assistant" && msg.content && (
@@ -467,6 +480,11 @@ export default function HomePage() {
               ➤
             </button>
           </form>
+
+          <p className="mx-auto mt-2 max-w-3xl text-center text-[11px] text-zinc-500">
+            Développé par {AUTHOR_INFO.name} • Tél: {AUTHOR_INFO.phone} •{" "}
+            {AUTHOR_INFO.email}
+          </p>
         </footer>
       </div>
     </div>
