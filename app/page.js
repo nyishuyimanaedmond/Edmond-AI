@@ -9,6 +9,8 @@ const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
 );
 
+const GUEST_STORAGE_KEY = "edmond_ai_guest_chats_v1";
+
 const LANGUAGE_PRESETS = [
   { code: "auto", label: "Auto (Toutes les langues)" },
   { code: "French", label: "Français" },
@@ -25,14 +27,38 @@ const LANGUAGE_PRESETS = [
   { code: "custom", label: "Autre langue..." },
 ];
 
+function readGuestChats() {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(GUEST_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeGuestChats(chats) {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(chats));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
 export default function HomePage() {
   const [user, setUser] = useState(null);
+  const [guestMode, setGuestMode] = useState(true);
+  const [showAuthModal, setShowAuthModal] = useState(false);
+
   const [authMode, setAuthMode] = useState("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [authError, setAuthError] = useState("");
 
   const [conversations, setConversations] = useState([]);
+  const [guestChats, setGuestChats] = useState([]);
   const [activeId, setActiveId] = useState(null);
   const [messages, setMessages] = useState([]);
   const [search, setSearch] = useState("");
@@ -49,21 +75,32 @@ export default function HomePage() {
   const bottomRef = useRef(null);
 
   useEffect(() => {
+    const savedGuest = readGuestChats();
+    setGuestChats(savedGuest);
+    if (savedGuest.length > 0) {
+      setActiveId(savedGuest[0].id);
+      setMessages(savedGuest[0].messages || []);
+    }
+
     supabase.auth.getSession().then(({ data }) => {
       const currentUser = data?.session?.user ?? null;
       setUser(currentUser);
-      if (currentUser) loadConversations(currentUser.id);
+      if (currentUser) {
+        setGuestMode(false);
+        setShowAuthModal(false);
+        loadConversations(currentUser.id);
+      }
     });
 
     const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
       const currentUser = session?.user ?? null;
       setUser(currentUser);
       if (currentUser) {
+        setGuestMode(false);
+        setShowAuthModal(false);
         loadConversations(currentUser.id);
       } else {
         setConversations([]);
-        setMessages([]);
-        setActiveId(null);
       }
     });
 
@@ -74,6 +111,11 @@ export default function HomePage() {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, isLoading]);
 
+  function persistGuestChats(nextChats) {
+    setGuestChats(nextChats);
+    writeGuestChats(nextChats);
+  }
+
   async function loadConversations(userId) {
     const { data } = await supabase
       .from("conversations")
@@ -83,14 +125,24 @@ export default function HomePage() {
 
     const list = data || [];
     setConversations(list);
-    if (list.length > 0 && !activeId) {
+    if (list.length > 0) {
       selectConversation(list[0].id);
+    } else {
+      setActiveId(null);
+      setMessages([]);
     }
   }
 
   async function selectConversation(convId) {
     setActiveId(convId);
     setErrorMsg("");
+
+    if (!user || guestMode) {
+      const found = guestChats.find((c) => c.id === convId);
+      setMessages(found?.messages || []);
+      return;
+    }
+
     const { data } = await supabase
       .from("messages")
       .select("*")
@@ -120,10 +172,20 @@ export default function HomePage() {
 
   async function handleSignOut() {
     await supabase.auth.signOut();
+    setGuestMode(true);
+    const savedGuest = readGuestChats();
+    setGuestChats(savedGuest);
+    if (savedGuest.length > 0) {
+      setActiveId(savedGuest[0].id);
+      setMessages(savedGuest[0].messages || []);
+    } else {
+      setActiveId(null);
+      setMessages([]);
+    }
   }
 
   async function uploadFileIfNeeded(userId) {
-    if (!attachedFile) return null;
+    if (!attachedFile || !userId) return null;
     const safeName = `${userId}/${Date.now()}-${attachedFile.name.replace(/\s+/g, "_")}`;
     const { error } = await supabase.storage
       .from("files")
@@ -147,16 +209,17 @@ export default function HomePage() {
 
   async function sendPrompt(promptText, existingFile = null) {
     const cleanText = (promptText || "").trim();
-    if (!cleanText && !existingFile) return;
+    if (!cleanText && !existingFile && !attachedFile) return;
 
     setErrorMsg("");
     setIsLoading(true);
 
+    const isAuthenticatedChat = Boolean(user && !guestMode);
     let convId = activeId;
     let fileMeta = existingFile;
 
     try {
-      if (user) {
+      if (isAuthenticatedChat) {
         if (!convId) {
           const title = cleanText.slice(0, 40) || "Nouvelle discussion";
           const { data: created, error: convErr } = await supabase
@@ -173,6 +236,8 @@ export default function HomePage() {
         if (attachedFile && !fileMeta) {
           fileMeta = await uploadFileIfNeeded(user.id);
         }
+      } else if (attachedFile && !fileMeta) {
+        fileMeta = { name: attachedFile.name, type: attachedFile.type, url: null };
       }
 
       const userMsg = {
@@ -187,7 +252,20 @@ export default function HomePage() {
       setInput("");
       setAttachedFile(null);
 
-      if (user && convId) {
+      if (!isAuthenticatedChat) {
+        const title = cleanText.slice(0, 40) || "Discussion invitée";
+        if (!convId) {
+          convId = `guest-${Date.now()}`;
+          setActiveId(convId);
+          const created = { id: convId, title, messages: nextHistory };
+          persistGuestChats([created, ...guestChats]);
+        } else {
+          const updated = guestChats.map((c) =>
+            c.id === convId ? { ...c, messages: nextHistory } : c
+          );
+          persistGuestChats(updated);
+        }
+      } else if (convId) {
         await supabase.from("messages").insert({
           conversation_id: convId,
           role: "user",
@@ -238,7 +316,19 @@ export default function HomePage() {
         throw new Error("Réponse vide");
       }
 
-      if (user && convId) {
+      const finalHistory = [
+        ...nextHistory,
+        { id: assistantId, role: "assistant", content: fullReply },
+      ];
+
+      if (!isAuthenticatedChat && convId) {
+        const currentList = readGuestChats();
+        const exists = currentList.some((c) => c.id === convId);
+        const updatedList = exists
+          ? currentList.map((c) => (c.id === convId ? { ...c, messages: finalHistory } : c))
+          : [{ id: convId, title: cleanText.slice(0, 40) || "Discussion invitée", messages: finalHistory }, ...currentList];
+        persistGuestChats(updatedList);
+      } else if (isAuthenticatedChat && convId) {
         await supabase.from("messages").insert({
           conversation_id: convId,
           role: "assistant",
@@ -260,77 +350,31 @@ export default function HomePage() {
   }
 
   async function handleDeleteConversation(id) {
+    if (!user || guestMode) {
+      const updated = guestChats.filter((c) => c.id !== id);
+      persistGuestChats(updated);
+      if (activeId === id) {
+        setActiveId(null);
+        setMessages([]);
+      }
+      return;
+    }
+
     setConversations((prev) => prev.filter((c) => c.id !== id));
     if (activeId === id) {
       setActiveId(null);
       setMessages([]);
     }
-    if (user) {
-      await supabase.from("conversations").delete().eq("id", id);
-    }
+    await supabase.from("conversations").delete().eq("id", id);
   }
+
+  const activeList = user && !guestMode ? conversations : guestChats;
 
   const filteredConversations = useMemo(() => {
     const q = search.trim().toLowerCase();
-    if (!q) return conversations;
-    return conversations.filter((c) => (c.title || "").toLowerCase().includes(q));
-  }, [conversations, search]);
-
-  if (!user) {
-    return (
-      <main className="flex min-h-screen flex-col items-center justify-center bg-[#0f1115] px-4 text-zinc-100">
-        <div className="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-950 p-6 shadow-xl">
-          <div className="mb-5 flex items-center justify-between gap-2">
-            <div>
-              <h1 className="text-xl font-semibold">Edmond AI</h1>
-              <p className="text-xs text-zinc-400">Connexion Supabase</p>
-            </div>
-            <InstallAppButton />
-          </div>
-
-          <form onSubmit={handleAuthSubmit} className="space-y-3">
-            <input
-              type="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="Adresse e-mail"
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm outline-none focus:border-zinc-500"
-            />
-            <input
-              type="password"
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Mot de passe"
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm outline-none focus:border-zinc-500"
-            />
-            {authError && <p className="text-xs text-red-400">{authError}</p>}
-            <button
-              type="submit"
-              className="w-full rounded-lg bg-zinc-100 py-2 text-sm font-medium text-zinc-950 hover:bg-white"
-            >
-              {authMode === "login" ? "Se connecter" : "Créer un compte"}
-            </button>
-          </form>
-
-          <button
-            type="button"
-            onClick={() => setAuthMode(authMode === "login" ? "signup" : "login")}
-            className="mt-4 w-full text-center text-xs text-zinc-400 hover:text-zinc-200"
-          >
-            {authMode === "login"
-              ? "Pas encore de compte ? S'inscrire"
-              : "Déjà un compte ? Se connecter"}
-          </button>
-
-          <p className="mt-6 border-t border-zinc-800 pt-3 text-center text-[11px] text-zinc-500">
-            Développé par Edmond NYISHUYIMANA • Tél: 62515736
-          </p>
-        </div>
-      </main>
-    );
-  }
+    if (!q) return activeList;
+    return activeList.filter((c) => (c.title || "").toLowerCase().includes(q));
+  }, [activeList, search]);
 
   return (
     <div className="flex h-screen overflow-hidden bg-[#0f1115] text-zinc-100">
@@ -387,17 +431,29 @@ export default function HomePage() {
         </div>
 
         <div className="border-t border-zinc-800/80 p-3 pl-12 text-xs text-zinc-400">
-          <div className="truncate text-zinc-300">{user.email}</div>
-          <div className="mt-1 text-[11px] text-zinc-500">
+          {user && !guestMode ? (
+            <>
+              <div className="truncate text-zinc-300">{user.email}</div>
+              <button
+                type="button"
+                onClick={handleSignOut}
+                className="mt-1 text-[11px] text-zinc-400 hover:text-white"
+              >
+                Déconnexion
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowAuthModal(true)}
+              className="rounded border border-zinc-700 bg-zinc-900 px-2.5 py-1 text-[11px] text-zinc-200 hover:bg-zinc-800"
+            >
+              Connexion (optionnel)
+            </button>
+          )}
+          <div className="mt-2 text-[11px] text-zinc-500">
             Développé par Edmond NYISHUYIMANA • Tél: 62515736
           </div>
-          <button
-            type="button"
-            onClick={handleSignOut}
-            className="mt-2 text-[11px] text-zinc-400 hover:text-white"
-          >
-            Déconnexion
-          </button>
         </div>
       </aside>
 
@@ -412,6 +468,11 @@ export default function HomePage() {
               ☰
             </button>
             <span className="font-semibold tracking-tight">Edmond AI</span>
+            {(!user || guestMode) && (
+              <span className="rounded-full border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[11px] text-zinc-400">
+                Sans e-mail
+              </span>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -448,7 +509,7 @@ export default function HomePage() {
               <div className="rounded-2xl border border-zinc-800/70 bg-zinc-950/60 p-6 text-center">
                 <h2 className="text-lg font-medium">Bienvenue sur Edmond AI</h2>
                 <p className="mt-1 text-sm text-zinc-400">
-                  Écrivez dans n&apos;importe quelle langue (Auto) ou choisissez une langue.
+                  Écrivez directement sans e-mail dans n&apos;importe quelle langue (Auto).
                 </p>
               </div>
             )}
@@ -536,6 +597,74 @@ export default function HomePage() {
           </form>
         </footer>
       </div>
+
+      {showAuthModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-4">
+          <div className="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-950 p-6 shadow-xl">
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <h3 className="text-lg font-semibold">Connexion (optionnel)</h3>
+                <p className="text-xs text-zinc-400">
+                  Synchronisez vos discussions sur tous vos appareils.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAuthModal(false)}
+                className="text-sm text-zinc-400 hover:text-white"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleAuthSubmit} className="space-y-3">
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="Adresse e-mail"
+                className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm outline-none focus:border-zinc-500"
+              />
+              <input
+                type="password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Mot de passe"
+                className="w-full rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm outline-none focus:border-zinc-500"
+              />
+              {authError && <p className="text-xs text-red-400">{authError}</p>}
+              <button
+                type="submit"
+                className="w-full rounded-lg bg-zinc-100 py-2 text-sm font-medium text-zinc-950 hover:bg-white"
+              >
+                {authMode === "login" ? "Se connecter" : "Créer un compte"}
+              </button>
+            </form>
+
+            <div className="mt-4 flex items-center justify-between text-xs text-zinc-400">
+              <button
+                type="button"
+                onClick={() => setAuthMode(authMode === "login" ? "signup" : "login")}
+                className="hover:text-zinc-200"
+              >
+                {authMode === "login" ? "Créer un compte" : "Déjà un compte"}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setGuestMode(true);
+                  setShowAuthModal(false);
+                }}
+                className="hover:text-zinc-200"
+              >
+                Continuer sans e-mail
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
