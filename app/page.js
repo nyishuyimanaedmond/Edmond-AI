@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 const STORAGE_KEY = "edmond_ai_guest_chats_v1";
+const INSTALLED_KEY = "edmond_ai_installed_v1";
 
 const AUTHOR_INFO = {
   name: "Edmond NYISHUYIMANA",
@@ -60,6 +61,15 @@ function blobToBase64(blob) {
   });
 }
 
+function checkStandaloneMode() {
+  if (typeof window === "undefined") return false;
+  const mediaStandalone =
+    window.matchMedia &&
+    window.matchMedia("(display-mode: standalone)").matches;
+  const iosStandalone = Boolean(window.navigator?.standalone);
+  return mediaStandalone || iosStandalone;
+}
+
 export default function HomePage() {
   const [chats, setChats] = useState(DEFAULT_CHATS);
   const [activeChatId, setActiveChatId] = useState("default-chat");
@@ -73,6 +83,12 @@ export default function HomePage() {
   const [showHistoryModal, setShowHistoryModal] = useState(false);
 
   const [installPrompt, setInstallPrompt] = useState(null);
+  const [isStandalone, setIsStandalone] = useState(false);
+  const [isInstalled, setIsInstalled] = useState(false);
+  const [showOpenBanner, setShowOpenBanner] = useState(false);
+  const [showInstallHelp, setShowInstallHelp] = useState(false);
+  const [installing, setInstalling] = useState(false);
+
   const [attachedFile, setAttachedFile] = useState(null);
 
   const [isRecording, setIsRecording] = useState(false);
@@ -114,13 +130,54 @@ export default function HomePage() {
   }, [chats]);
 
   useEffect(() => {
+    const standalone = checkStandaloneMode();
+    setIsStandalone(standalone);
+
+    try {
+      const savedInstalled = localStorage.getItem(INSTALLED_KEY) === "1";
+      if (standalone || savedInstalled) {
+        setIsInstalled(true);
+      }
+    } catch {
+      // Ignore
+    }
+
     const handleBeforeInstall = (e) => {
       e.preventDefault();
       setInstallPrompt(e);
     };
+
+    const handleAppInstalled = () => {
+      setInstallPrompt(null);
+      setIsInstalled(true);
+      setShowOpenBanner(true);
+      setShowInstallHelp(false);
+      try {
+        localStorage.setItem(INSTALLED_KEY, "1");
+      } catch {
+        // Ignore
+      }
+    };
+
+    const mediaQuery = window.matchMedia?.("(display-mode: standalone)");
+    const handleDisplayChange = () => {
+      const nowStandalone = checkStandaloneMode();
+      setIsStandalone(nowStandalone);
+      if (nowStandalone) {
+        setIsInstalled(true);
+        setShowOpenBanner(false);
+      }
+    };
+
     window.addEventListener("beforeinstallprompt", handleBeforeInstall);
-    return () =>
+    window.addEventListener("appinstalled", handleAppInstalled);
+    mediaQuery?.addEventListener?.("change", handleDisplayChange);
+
+    return () => {
       window.removeEventListener("beforeinstallprompt", handleBeforeInstall);
+      window.removeEventListener("appinstalled", handleAppInstalled);
+      mediaQuery?.removeEventListener?.("change", handleDisplayChange);
+    };
   }, []);
 
   useEffect(() => {
@@ -152,6 +209,41 @@ export default function HomePage() {
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [activeChat?.messages?.length, isLoading]);
+
+  async function handleInstallApp() {
+    if (installing) return;
+
+    if (installPrompt) {
+      setInstalling(true);
+      try {
+        installPrompt.prompt();
+        const choice = await installPrompt.userChoice;
+        if (choice?.outcome === "accepted") {
+          setIsInstalled(true);
+          setShowOpenBanner(true);
+          setShowInstallHelp(false);
+          try {
+            localStorage.setItem(INSTALLED_KEY, "1");
+          } catch {
+            // Ignore
+          }
+        }
+      } finally {
+        setInstalling(false);
+        setInstallPrompt(null);
+      }
+      return;
+    }
+
+    setShowInstallHelp(true);
+  }
+
+  function handleOpenApp() {
+    setShowOpenBanner(false);
+    if (typeof window !== "undefined") {
+      window.location.assign(`${window.location.origin}/?launched=1`);
+    }
+  }
 
   function stopSpeaking() {
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
@@ -197,13 +289,6 @@ export default function HomePage() {
     setSidebarOpen(false);
     setShowHistoryModal(false);
     setTimeout(() => inputRef.current?.focus(), 60);
-  }
-
-  async function handleInstallApp() {
-    if (!installPrompt) return;
-    installPrompt.prompt();
-    await installPrompt.userChoice;
-    setInstallPrompt(null);
   }
 
   function updateAssistantMessage(currentChatId, assistantId, content) {
@@ -401,7 +486,7 @@ export default function HomePage() {
   const savedChatsCount = chats.filter((c) => c.messages.length > 0).length;
 
   return (
-    <div className="flex min-h-dvh w-full overflow-x-hidden bg-[#0f0f10] text-zinc-100">
+    <div className="flex min-h-dvh w-full overflow-x-hidden bg-[#0f1115] text-zinc-100">
       {sidebarOpen && (
         <button
           type="button"
@@ -510,8 +595,41 @@ export default function HomePage() {
         </div>
       )}
 
+      {showInstallHelp && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+          <div className="w-full max-w-md rounded-2xl border border-zinc-700 bg-[#151518] p-5 text-sm text-zinc-200">
+            <h2 className="text-base font-semibold text-white">
+              Installer l&apos;application Edmond AI
+            </h2>
+            <p className="mt-2 text-zinc-300">
+              Si la fenêtre d&apos;installation ne s&apos;ouvre pas automatiquement :
+            </p>
+            <ul className="mt-3 list-disc space-y-1.5 pl-5 text-zinc-300">
+              <li>
+                <strong>Android (Chrome) :</strong> appuyez sur ⋮ puis{" "}
+                <em>Installer l&apos;application</em> ou{" "}
+                <em>Ajouter à l&apos;écran d&apos;accueil</em>.
+              </li>
+              <li>
+                <strong>iPhone / iPad (Safari) :</strong> appuyez sur Partager
+                puis <em>Sur l&apos;écran d&apos;accueil</em>.
+              </li>
+            </ul>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setShowInstallHelp(false)}
+                className="rounded-lg bg-white px-4 py-2 text-xs font-semibold text-black hover:bg-zinc-200"
+              >
+                Compris
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="flex min-w-0 flex-1 flex-col overflow-x-hidden">
-        <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 bg-[#0f0f10]/95 px-3 py-2.5 backdrop-blur sm:px-4">
+        <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 bg-[#0f1115]/95 px-3 py-2.5 backdrop-blur sm:px-4">
           <div className="flex min-w-0 items-center gap-2">
             <button
               type="button"
@@ -579,18 +697,46 @@ export default function HomePage() {
                 className="w-28 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs outline-none sm:w-36 sm:text-sm"
               />
             )}
-
-            {installPrompt && (
-              <button
-                type="button"
-                onClick={handleInstallApp}
-                className="shrink-0 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium hover:bg-zinc-800 sm:text-sm"
-              >
-                Installer l&apos;application Edmond AI
-              </button>
-            )}
           </div>
         </header>
+
+        {!isStandalone && (
+          <div className="border-b border-zinc-800 bg-[#16181d] px-3 py-2.5 sm:px-6">
+            <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-2">
+              {showOpenBanner || isInstalled ? (
+                <>
+                  <p className="text-xs font-medium text-emerald-300 sm:text-sm">
+                    Edmond AI est installée sur votre appareil.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleOpenApp}
+                    className="rounded-lg bg-emerald-500 px-4 py-1.5 text-xs font-semibold text-black hover:bg-emerald-400 sm:text-sm"
+                  >
+                    Ouvrir
+                  </button>
+                </>
+              ) : (
+                <>
+                  <p className="text-xs text-zinc-200 sm:text-sm">
+                    Ajoutez Edmond AI sur votre écran d&apos;accueil pour un accès
+                    rapide.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={handleInstallApp}
+                    disabled={installing}
+                    className="rounded-lg bg-white px-4 py-1.5 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-60 sm:text-sm"
+                  >
+                    {installing
+                      ? "Installation..."
+                      : "Installer l'application"}
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
 
         <main className="flex-1 overflow-y-auto overflow-x-hidden px-3 py-5 sm:px-6">
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
@@ -669,7 +815,7 @@ export default function HomePage() {
           </div>
         </main>
 
-        <footer className="border-t border-zinc-800 bg-[#0f0f10] px-3 py-3 sm:px-6">
+        <footer className="border-t border-zinc-800 bg-[#0f1115] px-3 py-3 sm:px-6">
           <form
             onSubmit={(e) => {
               e.preventDefault();
