@@ -39,6 +39,27 @@ function getSpeechLang(languageMode, customLanguage) {
   return found?.speechLang || "fr-FR";
 }
 
+function cleanTextForSpeech(text) {
+  return (text || "")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/[*#_`~>-]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = String(reader.result || "");
+      const base64 = result.includes(",") ? result.split(",")[1] : "";
+      resolve(base64);
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(blob);
+  });
+}
+
 export default function HomePage() {
   const [chats, setChats] = useState(DEFAULT_CHATS);
   const [activeChatId, setActiveChatId] = useState("default-chat");
@@ -54,9 +75,8 @@ export default function HomePage() {
   const [installPrompt, setInstallPrompt] = useState(null);
   const [attachedFile, setAttachedFile] = useState(null);
 
-  // Audio / Voice states
   const [isRecording, setIsRecording] = useState(false);
-  const [audioBlobUrl, setAudioBlobUrl] = useState(null);
+  const [pendingAudio, setPendingAudio] = useState(null);
   const [autoSpeak, setAutoSpeak] = useState(true);
   const [speakingMessageId, setSpeakingMessageId] = useState(null);
 
@@ -65,8 +85,6 @@ export default function HomePage() {
   const inputRef = useRef(null);
   const mediaRecorderRef = useRef(null);
   const audioChunksRef = useRef([]);
-  const recognitionRef = useRef(null);
-  const transcriptRef = useRef("");
 
   useEffect(() => {
     try {
@@ -85,7 +103,11 @@ export default function HomePage() {
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(chats));
+      const safeChats = chats.map((c) => ({
+        ...c,
+        messages: c.messages.map(({ audioUrl, ...rest }) => rest),
+      }));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(safeChats));
     } catch {
       // Ignore storage quota issues
     }
@@ -97,7 +119,8 @@ export default function HomePage() {
       setInstallPrompt(e);
     };
     window.addEventListener("beforeinstallprompt", handleBeforeInstall);
-    return () => window.removeEventListener("beforeinstallprompt", handleBeforeInstall);
+    return () =>
+      window.removeEventListener("beforeinstallprompt", handleBeforeInstall);
   }, []);
 
   useEffect(() => {
@@ -111,13 +134,6 @@ export default function HomePage() {
     return () => {
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
         window.speechSynthesis.cancel();
-      }
-      if (recognitionRef.current) {
-        try {
-          recognitionRef.current.stop();
-        } catch {
-          // Ignore
-        }
       }
     };
   }, []);
@@ -145,7 +161,8 @@ export default function HomePage() {
   }
 
   function speakText(text, messageId = null) {
-    if (!text?.trim()) return;
+    const clean = cleanTextForSpeech(text);
+    if (!clean) return;
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
 
     if (speakingMessageId === messageId && messageId !== null) {
@@ -154,7 +171,7 @@ export default function HomePage() {
     }
 
     window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
+    const utterance = new SpeechSynthesisUtterance(clean);
     utterance.lang = getSpeechLang(languageMode, customLanguage);
     utterance.rate = 1;
     utterance.onstart = () => setSpeakingMessageId(messageId);
@@ -207,11 +224,13 @@ export default function HomePage() {
   async function startRecording() {
     if (isRecording || isLoading) return;
     stopSpeaking();
-    transcriptRef.current = "";
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const recorder = new MediaRecorder(stream);
+      const mimeType = MediaRecorder.isTypeSupported("audio/webm")
+        ? "audio/webm"
+        : "audio/mp4";
+      const recorder = new MediaRecorder(stream, { mimeType });
       audioChunksRef.current = [];
 
       recorder.ondataavailable = (event) => {
@@ -220,44 +239,20 @@ export default function HomePage() {
         }
       };
 
-      recorder.onstop = () => {
+      recorder.onstop = async () => {
         stream.getTracks().forEach((track) => track.stop());
-        const blob = new Blob(audioChunksRef.current, { type: "audio/webm" });
-        const url = URL.createObjectURL(blob);
-        setAudioBlobUrl(url);
+        const blob = new Blob(audioChunksRef.current, { type: mimeType });
+        if (blob.size === 0) return;
 
-        const spokenText = transcriptRef.current.trim();
-        if (spokenText) {
-          sendMessage(spokenText, null, url);
-        } else {
-          setInput("Message vocal");
-        }
+        const url = URL.createObjectURL(blob);
+        const base64 = await blobToBase64(blob);
+        const audioPayload = { url, base64, mimeType };
+        setPendingAudio(audioPayload);
+        await sendMessage("", null, audioPayload);
       };
 
       mediaRecorderRef.current = recorder;
       recorder.start();
-
-      const SpeechRecognitionCtor =
-        window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (SpeechRecognitionCtor) {
-        const recognition = new SpeechRecognitionCtor();
-        recognition.lang = getSpeechLang(languageMode, customLanguage);
-        recognition.interimResults = true;
-        recognition.continuous = true;
-
-        recognition.onresult = (event) => {
-          let finalTranscript = "";
-          for (let i = 0; i < event.results.length; i += 1) {
-            finalTranscript += `${event.results[i][0].transcript} `;
-          }
-          transcriptRef.current = finalTranscript.trim();
-          setInput(transcriptRef.current);
-        };
-
-        recognition.start();
-        recognitionRef.current = recognition;
-      }
-
       setIsRecording(true);
     } catch {
       alert("Impossible d'accéder au microphone.");
@@ -267,24 +262,20 @@ export default function HomePage() {
   function stopRecording() {
     if (!isRecording) return;
     setIsRecording(false);
-
-    if (recognitionRef.current) {
-      try {
-        recognitionRef.current.stop();
-      } catch {
-        // Ignore
-      }
-      recognitionRef.current = null;
-    }
-
     if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
       mediaRecorderRef.current.stop();
     }
   }
 
-  async function sendMessage(textToSend, retryFromIndex = null, voiceAudioUrl = null) {
+  async function sendMessage(
+    textToSend,
+    retryFromIndex = null,
+    audioPayload = null
+  ) {
     const trimmed = (textToSend ?? input).trim();
-    if (!trimmed && !attachedFile && !voiceAudioUrl) return;
+    const audioToSend = audioPayload || pendingAudio;
+
+    if (!trimmed && !attachedFile && !audioToSend) return;
     if (isLoading) return;
 
     stopSpeaking();
@@ -298,8 +289,12 @@ export default function HomePage() {
     const userMsg = {
       id: `msg-${Date.now()}`,
       role: "user",
-      content: trimmed || `Fichier joint : ${attachedFile?.name || "Audio"}`,
-      audioUrl: voiceAudioUrl || audioBlobUrl || null,
+      content:
+        trimmed ||
+        (audioToSend
+          ? "Question audio envoyée"
+          : `Fichier joint : ${attachedFile?.name}`),
+      audioUrl: audioToSend?.url || null,
       fileName: attachedFile?.name || null,
     };
 
@@ -310,14 +305,18 @@ export default function HomePage() {
       { id: assistantId, role: "assistant", content: "" },
     ];
 
+    const historyForApi = nextMessages
+      .filter((m) => m.id !== assistantId)
+      .map((m) => ({ role: m.role, content: m.content }));
+
     setChats((prev) =>
       prev.map((c) =>
         c.id === currentChatId
           ? {
               ...c,
               title:
-                c.title === "Nouvelle discussion" && trimmed
-                  ? trimmed.slice(0, 36)
+                c.title === "Nouvelle discussion"
+                  ? (trimmed || "Discussion audio").slice(0, 36)
                   : c.title,
               messages: nextMessages,
             }
@@ -328,7 +327,7 @@ export default function HomePage() {
     if (retryFromIndex === null) {
       setInput("");
       setAttachedFile(null);
-      setAudioBlobUrl(null);
+      setPendingAudio(null);
     }
     setIsLoading(true);
 
@@ -344,10 +343,11 @@ export default function HomePage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          messages: nextMessages
-            .filter((m) => m.id !== assistantId)
-            .map((m) => ({ role: m.role, content: m.content })),
+          messages: historyForApi,
           language: targetLanguage,
+          file: attachedFile ? { name: attachedFile.name } : null,
+          audioBase64: audioToSend?.base64 || null,
+          audioMimeType: audioToSend?.mimeType || "audio/webm",
         }),
       });
 
@@ -386,11 +386,9 @@ export default function HomePage() {
         speakText(finalReply, assistantId);
       }
     } catch {
-      updateAssistantMessage(
-        currentChatId,
-        assistantId,
-        "Une erreur est survenue lors de la réponse. Veuillez réessayer."
-      );
+      finalReply =
+        "Une erreur est survenue lors de la réponse. Veuillez réessayer.";
+      updateAssistantMessage(currentChatId, assistantId, finalReply);
     } finally {
       setIsLoading(false);
     }
@@ -619,7 +617,7 @@ export default function HomePage() {
                   >
                     {msg.content ||
                       (isLoading && msg.role === "assistant"
-                        ? "Réflexion en cours..."
+                        ? "Analyse de la demande..."
                         : "")}
 
                     {msg.audioUrl && (
@@ -638,7 +636,9 @@ export default function HomePage() {
                         onClick={() => speakText(msg.content, msg.id)}
                         className="hover:text-zinc-200"
                       >
-                        {speakingMessageId === msg.id ? "⏹ Arrêter" : "🔊 Écouter"}
+                        {speakingMessageId === msg.id
+                          ? "⏹ Arrêter"
+                          : "🔊 Écouter"}
                       </button>
                       <button
                         type="button"
@@ -698,7 +698,7 @@ export default function HomePage() {
               aria-label="Message vocal"
               className={`shrink-0 rounded-xl border px-3 py-2.5 text-sm font-medium ${
                 isRecording
-                  ? "border-red-500 bg-red-950 text-red-200 animate-pulse"
+                  ? "animate-pulse border-red-500 bg-red-950 text-red-200"
                   : "border-zinc-700 bg-zinc-900 text-zinc-100 hover:bg-zinc-800"
               }`}
             >
@@ -717,9 +717,7 @@ export default function HomePage() {
                 }
               }}
               placeholder={
-                isRecording
-                  ? "Parlez maintenant..."
-                  : "Message Edmond AI"
+                isRecording ? "Enregistrement en cours..." : "Message Edmond AI"
               }
               className="max-h-36 min-h-[46px] min-w-0 flex-1 resize-y rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2.5 text-sm text-white outline-none focus:border-zinc-500 sm:text-base"
             />

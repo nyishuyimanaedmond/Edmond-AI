@@ -8,7 +8,7 @@ function getClient() {
   return new GoogleGenAI({ apiKey });
 }
 
-function buildSystemInstruction(language, latestUserText = "") {
+function buildSystemInstruction(language, latestUserText = "", hasAudio = false) {
   const lang = String(language || "auto").trim();
   const isAuto = !lang || lang.toLowerCase() === "auto";
 
@@ -16,30 +16,71 @@ function buildSystemInstruction(language, latestUserText = "") {
     ? [
         `CRITICAL LANGUAGE RULE: Look ONLY at the user's latest message: "${latestUserText.replace(/\s+/g, " ").slice(0, 200)}".`,
         "Detect its single language (including informal spellings like 'habaligani' = Swahili, 'amakuru' = Kirundi/Kinyarwanda, etc.).",
+        "If an audio message is attached and there is no text, detect the single language spoken in the audio.",
         "Reply EXCLUSIVELY and 100% in that ONE language.",
         "NEVER mix languages. NEVER greet in multiple languages (do NOT say 'Bonjour! Hello! Jambo! Amakuru!').",
         "IGNORE the languages used in earlier messages in the conversation history.",
       ].join(" ")
     : `CRITICAL LANGUAGE RULE: Reply EXCLUSIVELY and 100% in ${lang}. NEVER mix languages. Unless the user explicitly asks to translate something, do not output words in other languages.`;
 
+  const audioRule = hasAudio
+    ? "An audio clip is attached: listen carefully and answer directly and accurately what was asked. If the audio is unclear, noisy, or ambiguous, do NOT guess or fabricate an answer—briefly ask for clarification in that same language."
+    : "If a question is ambiguous or lacks context, be concise and accurate rather than guessing.";
+
   return [
     "You are Edmond AI, a helpful, accurate, multilingual AI assistant developed by Edmond NYISHUYIMANA.",
     langRule,
+    audioRule,
   ].join(" ");
 }
 
-function toContents(messages = [], file = null) {
+function toContents(
+  messages = [],
+  file = null,
+  audioBase64 = null,
+  audioMimeType = "audio/webm"
+) {
   const safeMessages = Array.isArray(messages) ? messages : [];
   const contents = safeMessages
-    .filter((m) => m && typeof m.content === "string" && m.content.trim().length > 0)
+    .filter(
+      (m) => m && typeof m.content === "string" && m.content.trim().length > 0
+    )
     .map((m) => ({
       role: m.role === "assistant" ? "model" : "user",
       parts: [{ text: m.content }],
     }));
 
+  if (audioBase64) {
+    const audioParts = [
+      {
+        inlineData: {
+          mimeType: audioMimeType || "audio/webm",
+          data: audioBase64,
+        },
+      },
+      {
+        text: "Listen carefully to this audio and answer the user's question accurately in the same language.",
+      },
+    ];
+
+    if (file?.url) {
+      audioParts.push({
+        text: `\n[Attached file: ${file.name || "file"} — ${file.url}]`,
+      });
+    }
+
+    contents.push({
+      role: "user",
+      parts: audioParts,
+    });
+    return contents;
+  }
+
   if (file?.url && contents.length > 0) {
     const last = contents[contents.length - 1];
-    last.parts.push({ text: `\n[Attached file: ${file.name || "file"} — ${file.url}]` });
+    last.parts.push({
+      text: `\n[Attached file: ${file.name || "file"} — ${file.url}]`,
+    });
   }
 
   return contents;
@@ -51,9 +92,11 @@ export async function POST(req) {
     const messages = body?.messages || [];
     const language = body?.language || "auto";
     const file = body?.file || null;
+    const audioBase64 = body?.audioBase64 || null;
+    const audioMimeType = body?.audioMimeType || "audio/webm";
 
-    const contents = toContents(messages, file);
-    if (contents.length === 0) {
+    const contents = toContents(messages, file, audioBase64, audioMimeType);
+    if (contents.length === 0 && !audioBase64) {
       return Response.json({ error: "No messages provided" }, { status: 400 });
     }
 
@@ -64,8 +107,13 @@ export async function POST(req) {
 
     const ai = getClient();
     const primaryModel = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
-    const fallbackModel = process.env.GEMINI_FALLBACK_MODEL || "gemini-3.5-flash-lite";
-    const systemInstruction = buildSystemInstruction(language, latestUserText);
+    const fallbackModel =
+      process.env.GEMINI_FALLBACK_MODEL || "gemini-3.5-flash-lite";
+    const systemInstruction = buildSystemInstruction(
+      language,
+      latestUserText,
+      Boolean(audioBase64)
+    );
 
     const modelsToTry = [primaryModel];
     if (fallbackModel && fallbackModel !== primaryModel) {
@@ -81,7 +129,10 @@ export async function POST(req) {
           streamResult = await ai.models.generateContentStream({
             model,
             contents,
-            config: { systemInstruction },
+            config: {
+              systemInstruction,
+              temperature: 0.3,
+            },
           });
           break;
         } catch (err) {
@@ -98,7 +149,10 @@ export async function POST(req) {
     if (!streamResult) {
       console.error("Edmond AI /api/chat error:", lastError);
       return Response.json(
-        { error: "Gemini request failed", details: lastError?.message || "Unknown error" },
+        {
+          error: "Gemini request failed",
+          details: lastError?.message || "Unknown error",
+        },
         { status: lastError?.status || 502 }
       );
     }
