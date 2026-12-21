@@ -19,13 +19,25 @@ const DEFAULT_CHATS = [
 ];
 
 const LANGUAGES = [
-  { value: "auto", label: "Auto (Toutes les langues)" },
-  { value: "fr", label: "Français" },
-  { value: "en", label: "English" },
-  { value: "sw", label: "Kiswahili" },
-  { value: "es", label: "Español" },
-  { value: "custom", label: "Langue personnalisée..." },
+  { value: "auto", label: "Auto (Toutes les langues)", speechLang: "fr-FR" },
+  { value: "fr", label: "Français", speechLang: "fr-FR" },
+  { value: "en", label: "English", speechLang: "en-US" },
+  { value: "sw", label: "Kiswahili", speechLang: "sw-KE" },
+  { value: "es", label: "Español", speechLang: "es-ES" },
+  { value: "custom", label: "Langue personnalisée...", speechLang: "fr-FR" },
 ];
+
+function getSpeechLang(languageMode, customLanguage) {
+  const found = LANGUAGES.find((l) => l.value === languageMode);
+  if (languageMode === "custom") {
+    const raw = (customLanguage || "").toLowerCase();
+    if (raw.includes("en")) return "en-US";
+    if (raw.includes("sw")) return "sw-KE";
+    if (raw.includes("es")) return "es-ES";
+    return "fr-FR";
+  }
+  return found?.speechLang || "fr-FR";
+}
 
 export default function HomePage() {
   const [chats, setChats] = useState(DEFAULT_CHATS);
@@ -42,9 +54,19 @@ export default function HomePage() {
   const [installPrompt, setInstallPrompt] = useState(null);
   const [attachedFile, setAttachedFile] = useState(null);
 
+  // Audio / Voice states
+  const [isRecording, setIsRecording] = useState(false);
+  const [audioBlobUrl, setAudioBlobUrl] = useState(null);
+  const [autoSpeak, setAutoSpeak] = useState(true);
+  const [speakingMessageId, setSpeakingMessageId] = useState(null);
+
   const messagesEndRef = useRef(null);
   const fileInputRef = useRef(null);
   const inputRef = useRef(null);
+  const mediaRecorderRef = useRef(null);
+  const audioChunksRef = useRef([]);
+  const recognitionRef = useRef(null);
+  const transcriptRef = useRef("");
 
   useEffect(() => {
     try {
@@ -85,6 +107,21 @@ export default function HomePage() {
     return () => clearTimeout(timer);
   }, [activeChatId]);
 
+  useEffect(() => {
+    return () => {
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+      if (recognitionRef.current) {
+        try {
+          recognitionRef.current.stop();
+        } catch {
+          // Ignore
+        }
+      }
+    };
+  }, []);
+
   const activeChat = useMemo(
     () => chats.find((c) => c.id === activeChatId) || chats[0],
     [chats, activeChatId]
@@ -100,7 +137,34 @@ export default function HomePage() {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [activeChat?.messages?.length, isLoading]);
 
+  function stopSpeaking() {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+    setSpeakingMessageId(null);
+  }
+
+  function speakText(text, messageId = null) {
+    if (!text?.trim()) return;
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+
+    if (speakingMessageId === messageId && messageId !== null) {
+      stopSpeaking();
+      return;
+    }
+
+    window.speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = getSpeechLang(languageMode, customLanguage);
+    utterance.rate = 1;
+    utterance.onstart = () => setSpeakingMessageId(messageId);
+    utterance.onend = () => setSpeakingMessageId(null);
+    utterance.onerror = () => setSpeakingMessageId(null);
+    window.speechSynthesis.speak(utterance);
+  }
+
   function createNewChat() {
+    stopSpeaking();
     const id = `chat-${Date.now()}`;
     const newChat = { id, title: "Nouvelle discussion", messages: [] };
     setChats((prev) => [newChat, ...prev]);
@@ -111,6 +175,7 @@ export default function HomePage() {
   }
 
   function selectChat(chatId) {
+    stopSpeaking();
     setActiveChatId(chatId);
     setSidebarOpen(false);
     setShowHistoryModal(false);
@@ -139,10 +204,90 @@ export default function HomePage() {
     );
   }
 
-  async function sendMessage(textToSend, retryFromIndex = null) {
+  async function startRecording() {
+    if (isRecording || isLoading) return;
+    stopSpeaking();
+    transcriptRef.current = "";
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      audioChunksRef.current = [];
+
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) {
+          audioChunksRef.current.push(event.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        stream.getTracks().forEach((track) => track.stop());
+        const blob = new Blob(audioChunksRef.current, { type: "audio/webm" });
+        const url = URL.createObjectURL(blob);
+        setAudioBlobUrl(url);
+
+        const spokenText = transcriptRef.current.trim();
+        if (spokenText) {
+          sendMessage(spokenText, null, url);
+        } else {
+          setInput("Message vocal");
+        }
+      };
+
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+
+      const SpeechRecognitionCtor =
+        window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (SpeechRecognitionCtor) {
+        const recognition = new SpeechRecognitionCtor();
+        recognition.lang = getSpeechLang(languageMode, customLanguage);
+        recognition.interimResults = true;
+        recognition.continuous = true;
+
+        recognition.onresult = (event) => {
+          let finalTranscript = "";
+          for (let i = 0; i < event.results.length; i += 1) {
+            finalTranscript += `${event.results[i][0].transcript} `;
+          }
+          transcriptRef.current = finalTranscript.trim();
+          setInput(transcriptRef.current);
+        };
+
+        recognition.start();
+        recognitionRef.current = recognition;
+      }
+
+      setIsRecording(true);
+    } catch {
+      alert("Impossible d'accéder au microphone.");
+    }
+  }
+
+  function stopRecording() {
+    if (!isRecording) return;
+    setIsRecording(false);
+
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {
+        // Ignore
+      }
+      recognitionRef.current = null;
+    }
+
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+      mediaRecorderRef.current.stop();
+    }
+  }
+
+  async function sendMessage(textToSend, retryFromIndex = null, voiceAudioUrl = null) {
     const trimmed = (textToSend ?? input).trim();
-    if (!trimmed && !attachedFile) return;
+    if (!trimmed && !attachedFile && !voiceAudioUrl) return;
     if (isLoading) return;
+
+    stopSpeaking();
 
     const currentChatId = activeChat.id;
     const baseMessages =
@@ -153,7 +298,8 @@ export default function HomePage() {
     const userMsg = {
       id: `msg-${Date.now()}`,
       role: "user",
-      content: trimmed || `Fichier joint : ${attachedFile?.name}`,
+      content: trimmed || `Fichier joint : ${attachedFile?.name || "Audio"}`,
+      audioUrl: voiceAudioUrl || audioBlobUrl || null,
       fileName: attachedFile?.name || null,
     };
 
@@ -182,8 +328,11 @@ export default function HomePage() {
     if (retryFromIndex === null) {
       setInput("");
       setAttachedFile(null);
+      setAudioBlobUrl(null);
     }
     setIsLoading(true);
+
+    let finalReply = "";
 
     try {
       const targetLanguage =
@@ -210,9 +359,9 @@ export default function HomePage() {
 
       if (contentType.includes("application/json")) {
         const data = await res.json();
-        const reply =
+        finalReply =
           data.reply || data.text || data.message || "Aucune réponse reçue.";
-        updateAssistantMessage(currentChatId, assistantId, reply);
+        updateAssistantMessage(currentChatId, assistantId, finalReply);
       } else if (res.body) {
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
@@ -225,20 +374,16 @@ export default function HomePage() {
           updateAssistantMessage(currentChatId, assistantId, accumulated);
         }
 
-        if (!accumulated.trim()) {
-          updateAssistantMessage(
-            currentChatId,
-            assistantId,
-            "Réponse vide reçue du serveur."
-          );
-        }
+        finalReply = accumulated.trim() || "Réponse vide reçue du serveur.";
+        updateAssistantMessage(currentChatId, assistantId, finalReply);
       } else {
         const rawText = await res.text();
-        updateAssistantMessage(
-          currentChatId,
-          assistantId,
-          rawText || "Aucune réponse reçue."
-        );
+        finalReply = rawText || "Aucune réponse reçue.";
+        updateAssistantMessage(currentChatId, assistantId, finalReply);
+      }
+
+      if (autoSpeak && finalReply) {
+        speakText(finalReply, assistantId);
       }
     } catch {
       updateAssistantMessage(
@@ -399,6 +544,21 @@ export default function HomePage() {
               Historique ({savedChatsCount})
             </button>
 
+            <button
+              type="button"
+              onClick={() => {
+                if (autoSpeak) stopSpeaking();
+                setAutoSpeak((v) => !v);
+              }}
+              className={`shrink-0 rounded-lg border px-2.5 py-1.5 text-xs font-medium sm:text-sm ${
+                autoSpeak
+                  ? "border-emerald-600 bg-emerald-950/60 text-emerald-200"
+                  : "border-zinc-700 bg-zinc-900 text-zinc-300"
+              }`}
+            >
+              {autoSpeak ? "🔊 Voix auto: ON" : "🔇 Voix auto: OFF"}
+            </button>
+
             <select
               value={languageMode}
               onChange={(e) => setLanguageMode(e.target.value)}
@@ -461,10 +621,25 @@ export default function HomePage() {
                       (isLoading && msg.role === "assistant"
                         ? "Réflexion en cours..."
                         : "")}
+
+                    {msg.audioUrl && (
+                      <audio
+                        controls
+                        src={msg.audioUrl}
+                        className="mt-2 max-w-full"
+                      />
+                    )}
                   </div>
 
                   {msg.role === "assistant" && msg.content && (
                     <div className="mt-1.5 flex items-center gap-3 px-1 text-xs text-zinc-400">
+                      <button
+                        type="button"
+                        onClick={() => speakText(msg.content, msg.id)}
+                        className="hover:text-zinc-200"
+                      >
+                        {speakingMessageId === msg.id ? "⏹ Arrêter" : "🔊 Écouter"}
+                      </button>
                       <button
                         type="button"
                         onClick={() => handleCopy(msg.content)}
@@ -517,6 +692,19 @@ export default function HomePage() {
               📎
             </button>
 
+            <button
+              type="button"
+              onClick={isRecording ? stopRecording : startRecording}
+              aria-label="Message vocal"
+              className={`shrink-0 rounded-xl border px-3 py-2.5 text-sm font-medium ${
+                isRecording
+                  ? "border-red-500 bg-red-950 text-red-200 animate-pulse"
+                  : "border-zinc-700 bg-zinc-900 text-zinc-100 hover:bg-zinc-800"
+              }`}
+            >
+              {isRecording ? "⏹" : "🎤"}
+            </button>
+
             <textarea
               ref={inputRef}
               rows={1}
@@ -528,7 +716,11 @@ export default function HomePage() {
                   sendMessage(input);
                 }
               }}
-              placeholder="Message Edmond AI"
+              placeholder={
+                isRecording
+                  ? "Parlez maintenant..."
+                  : "Message Edmond AI"
+              }
               className="max-h-36 min-h-[46px] min-w-0 flex-1 resize-y rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2.5 text-sm text-white outline-none focus:border-zinc-500 sm:text-base"
             />
 
