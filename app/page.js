@@ -36,7 +36,6 @@ export default function HomePage() {
   const [customLanguage, setCustomLanguage] = useState("");
   const [isLoading, setIsLoading] = useState(false);
 
-  // Ihora ifunze iyo winjiye (nk'uko ChatGPT imera) kugeza uyemeje
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
 
@@ -79,7 +78,6 @@ export default function HomePage() {
     return () => window.removeEventListener("beforeinstallprompt", handleBeforeInstall);
   }, []);
 
-  // Focus ihita ijya ku mwanya wo kwandikamo iyo winjiye
   useEffect(() => {
     const timer = setTimeout(() => {
       inputRef.current?.focus();
@@ -261,7 +259,6 @@ export default function HomePage() {
 
   return (
     <div className="flex min-h-dvh w-full overflow-x-hidden bg-[#0f0f10] text-zinc-100">
-      {/* Backdrop iyo sidebar ifunguwe */}
       {sidebarOpen && (
         <button
           type="button"
@@ -271,7 +268,6 @@ export default function HomePage() {
         />
       )}
 
-      {/* Sidebar igaragara gusa iyo uyifunguye */}
       <aside
         className={`fixed inset-y-0 left-0 z-40 flex w-72 max-w-[85vw] flex-col border-r border-zinc-800 bg-[#141416] transition-transform duration-200 ${
           sidebarOpen ? "translate-x-0" : "-translate-x-full"
@@ -331,7 +327,6 @@ export default function HomePage() {
         </div>
       </aside>
 
-      {/* Modal y'ibiganiro byashize — ifunguka ari uko ubyemeje */}
       {showHistoryModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
           <div className="flex max-h-[80vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-zinc-700 bg-[#151518]">
@@ -372,9 +367,7 @@ export default function HomePage() {
         </div>
       )}
 
-      {/* Igice gikuru: gitangira cyose kihariye ku kwandika no kuganira */}
       <div className="flex min-w-0 flex-1 flex-col overflow-x-hidden">
-        {/* Header nto igaragara nk'iya ChatGPT */}
         <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 bg-[#0f0f10]/95 px-3 py-2.5 backdrop-blur sm:px-4">
           <div className="flex min-w-0 items-center gap-2">
             <button
@@ -441,7 +434,6 @@ export default function HomePage() {
           </div>
         </header>
 
-        {/* Messages */}
         <main className="flex-1 overflow-y-auto overflow-x-hidden px-3 py-5 sm:px-6">
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
             {activeChat.messages.length === 0 ? (
@@ -449,11 +441,6 @@ export default function HomePage() {
                 <h2 className="text-2xl font-semibold sm:text-3xl">
                   Que puis-je faire pour vous ?
                 </h2>
-                <p className="mt-2 max-w-md text-sm text-zinc-400">
-                  Écrivez directement ci-dessous. Vos anciennes discussions restent cachées jusqu&apos;à ce que vous cliquierz sur{" "}
-                  <span className="text-zinc-200">Historique</span> ou{" "}
-                  <span className="text-zinc-200">☰</span>.
-                </p>
               </div>
             ) : (
               activeChat.messages.map((msg, idx) => (
@@ -507,7 +494,6 @@ export default function HomePage() {
           </div>
         </main>
 
-        {/* Zone yo kwandikamo — ihora yiteguye nk'iya ChatGPT */}
         <footer className="border-t border-zinc-800 bg-[#0f0f10] px-3 py-3 sm:px-6">
           <form
             onSubmit={(e) => {
