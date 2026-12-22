@@ -8,7 +8,13 @@ function getClient() {
   return new GoogleGenAI({ apiKey });
 }
 
-function buildSystemInstruction(language, latestUserText = "", hasAudio = false) {
+function buildSystemInstruction(
+  language,
+  latestUserText = "",
+  hasAudio = false,
+  hasImage = false,
+  hasDocument = false
+) {
   const lang = String(language || "auto").trim();
   const isAuto = !lang || lang.toLowerCase() === "auto";
 
@@ -23,23 +29,42 @@ function buildSystemInstruction(language, latestUserText = "", hasAudio = false)
       ].join(" ")
     : `CRITICAL LANGUAGE RULE: Reply EXCLUSIVELY and 100% in ${lang}. NEVER mix languages. Unless the user explicitly asks to translate something, do not output words in other languages.`;
 
-  const audioRule = hasAudio
-    ? "An audio clip is attached: listen carefully and answer directly and accurately what was asked. If the audio is unclear, noisy, or ambiguous, do NOT guess or fabricate an answer—briefly ask for clarification in that same language."
-    : "If a question is ambiguous or lacks context, be concise and accurate rather than guessing.";
+  const mediaRules = [];
+  if (hasAudio) {
+    mediaRules.push(
+      "An audio clip is attached: listen carefully and answer directly and accurately what was asked. If unclear, ask briefly for clarification in that same language."
+    );
+  }
+  if (hasImage) {
+    mediaRules.push(
+      "An image is attached: inspect it carefully and follow the user's instructions strictly based on BOTH the image and the user's text (including rewrites, edits, extractions, or analysis)."
+    );
+  }
+  if (hasDocument) {
+    mediaRules.push(
+      "A document/file is attached: read its actual content carefully and answer using the real facts inside it. Never invent file contents."
+    );
+  }
+  if (mediaRules.length === 0) {
+    mediaRules.push(
+      "If a question is ambiguous or lacks context, be concise and accurate rather than guessing."
+    );
+  }
 
   return [
     "You are Edmond AI, a helpful, accurate, multilingual AI assistant developed by Edmond NYISHUYIMANA.",
     langRule,
-    audioRule,
+    ...mediaRules,
   ].join(" ");
 }
 
-function toContents(
-  messages = [],
-  file = null,
-  audioBase64 = null,
-  audioMimeType = "audio/webm"
-) {
+function toContents(messages = [], payload = {}) {
+  const {
+    file = null,
+    audioBase64 = null,
+    audioMimeType = "audio/webm",
+  } = payload;
+
   const safeMessages = Array.isArray(messages) ? messages : [];
   const contents = safeMessages
     .filter(
@@ -50,36 +75,51 @@ function toContents(
       parts: [{ text: m.content }],
     }));
 
-  if (audioBase64) {
-    const audioParts = [
-      {
-        inlineData: {
-          mimeType: audioMimeType || "audio/webm",
-          data: audioBase64,
-        },
-      },
-      {
-        text: "Listen carefully to this audio and answer the user's question accurately in the same language.",
-      },
-    ];
+  const extraParts = [];
 
-    if (file?.url) {
-      audioParts.push({
-        text: `\n[Attached file: ${file.name || "file"} — ${file.url}]`,
-      });
-    }
+  if (audioBase64) {
+    extraParts.push({
+      inlineData: {
+        mimeType: audioMimeType || "audio/webm",
+        data: audioBase64,
+      },
+    });
+  }
+
+  if (file?.base64 && file?.mimeType) {
+    extraParts.push({
+      inlineData: {
+        mimeType: file.mimeType,
+        data: file.base64,
+      },
+    });
+  }
+
+  if (file?.textContent) {
+    extraParts.push({
+      text: `\n[Contenu du document "${file.name || "fichier"}"]\n${String(
+        file.textContent
+      ).slice(0, 60000)}`,
+    });
+  } else if (file?.name && !file?.base64) {
+    extraParts.push({
+      text: `\n[Fichier joint : ${file.name} (${file.mimeType || "type inconnu"})]`,
+    });
+  }
+
+  if (extraParts.length > 0) {
+    const promptText =
+      file?.mimeType?.startsWith("image/")
+        ? "Analyse cette image et applique exactement les instructions de l'utilisateur en te basant sur l'image et son texte."
+        : audioBase64
+        ? "Écoute cet audio attentivement et réponds précisément à la question posée."
+        : "Utilise le document joint pour répondre précisément à la demande de l'utilisateur.";
+
+    extraParts.push({ text: promptText });
 
     contents.push({
       role: "user",
-      parts: audioParts,
-    });
-    return contents;
-  }
-
-  if (file?.url && contents.length > 0) {
-    const last = contents[contents.length - 1];
-    last.parts.push({
-      text: `\n[Attached file: ${file.name || "file"} — ${file.url}]`,
+      parts: extraParts,
     });
   }
 
@@ -95,8 +135,13 @@ export async function POST(req) {
     const audioBase64 = body?.audioBase64 || null;
     const audioMimeType = body?.audioMimeType || "audio/webm";
 
-    const contents = toContents(messages, file, audioBase64, audioMimeType);
-    if (contents.length === 0 && !audioBase64) {
+    const contents = toContents(messages, {
+      file,
+      audioBase64,
+      audioMimeType,
+    });
+
+    if (contents.length === 0) {
       return Response.json({ error: "No messages provided" }, { status: 400 });
     }
 
@@ -105,14 +150,20 @@ export async function POST(req) {
       .find((m) => m && m.role === "user" && typeof m.content === "string");
     const latestUserText = latestUserMsg?.content || "";
 
+    const hasImage = Boolean(file?.mimeType?.startsWith("image/"));
+    const hasDocument = Boolean(file && !hasImage);
+
     const ai = getClient();
     const primaryModel = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
     const fallbackModel =
       process.env.GEMINI_FALLBACK_MODEL || "gemini-3.5-flash-lite";
+
     const systemInstruction = buildSystemInstruction(
       language,
       latestUserText,
-      Boolean(audioBase64)
+      Boolean(audioBase64),
+      hasImage,
+      hasDocument
     );
 
     const modelsToTry = [primaryModel];

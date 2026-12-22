@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 const STORAGE_KEY = "edmond_ai_guest_chats_v1";
 const INSTALLED_KEY = "edmond_ai_installed_v1";
+const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MB
 
 const AUTHOR_INFO = {
   name: "Edmond NYISHUYIMANA",
@@ -27,6 +28,37 @@ const LANGUAGES = [
   { value: "es", label: "Español", speechLang: "es-ES" },
   { value: "custom", label: "Langue personnalisée...", speechLang: "fr-FR" },
 ];
+
+const TEXT_EXTENSIONS = [
+  ".txt",
+  ".md",
+  ".csv",
+  ".json",
+  ".xml",
+  ".html",
+  ".css",
+  ".js",
+  ".jsx",
+  ".ts",
+  ".tsx",
+  ".py",
+  ".java",
+  ".c",
+  ".cpp",
+  ".sql",
+  ".log",
+  ".yaml",
+  ".yml",
+];
+
+function isTextLikeFile(file) {
+  const mime = (file?.type || "").toLowerCase();
+  const name = (file?.name || "").toLowerCase();
+  if (mime.startsWith("text/") || mime.includes("json") || mime.includes("csv")) {
+    return true;
+  }
+  return TEXT_EXTENSIONS.some((ext) => name.endsWith(ext));
+}
 
 function getSpeechLang(languageMode, customLanguage) {
   const found = LANGUAGES.find((l) => l.value === languageMode);
@@ -89,6 +121,7 @@ export default function HomePage() {
   const [showInstallHelp, setShowInstallHelp] = useState(false);
   const [installing, setInstalling] = useState(false);
 
+  // { name, mimeType, size, isImage, previewUrl, base64, textContent }
   const [attachedFile, setAttachedFile] = useState(null);
 
   const [isRecording, setIsRecording] = useState(false);
@@ -121,7 +154,7 @@ export default function HomePage() {
     try {
       const safeChats = chats.map((c) => ({
         ...c,
-        messages: c.messages.map(({ audioUrl, ...rest }) => rest),
+        messages: c.messages.map(({ audioUrl, imageUrl, ...rest }) => rest),
       }));
       localStorage.setItem(STORAGE_KEY, JSON.stringify(safeChats));
     } catch {
@@ -209,6 +242,44 @@ export default function HomePage() {
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [activeChat?.messages?.length, isLoading]);
+
+  async function handleFileSelect(e) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (file.size > MAX_FILE_BYTES) {
+      alert("Fichier trop volumineux (maximum 10 Mo).");
+      e.target.value = "";
+      return;
+    }
+
+    const mimeType = file.type || "application/octet-stream";
+    const isImage = mimeType.startsWith("image/");
+    const textLike = isTextLikeFile(file);
+
+    try {
+      const base64 =
+        isImage || mimeType === "application/pdf"
+          ? await blobToBase64(file)
+          : null;
+      const textContent = textLike ? await file.text() : null;
+      const previewUrl = isImage ? URL.createObjectURL(file) : null;
+
+      setAttachedFile({
+        name: file.name,
+        mimeType,
+        size: file.size,
+        isImage,
+        previewUrl,
+        base64,
+        textContent,
+      });
+    } catch {
+      alert("Impossible de lire ce fichier.");
+    } finally {
+      e.target.value = "";
+    }
+  }
 
   async function handleInstallApp() {
     if (installing) return;
@@ -359,8 +430,9 @@ export default function HomePage() {
   ) {
     const trimmed = (textToSend ?? input).trim();
     const audioToSend = audioPayload || pendingAudio;
+    const fileToSend = retryFromIndex === null ? attachedFile : null;
 
-    if (!trimmed && !attachedFile && !audioToSend) return;
+    if (!trimmed && !fileToSend && !audioToSend) return;
     if (isLoading) return;
 
     stopSpeaking();
@@ -378,9 +450,12 @@ export default function HomePage() {
         trimmed ||
         (audioToSend
           ? "Question audio envoyée"
-          : `Fichier joint : ${attachedFile?.name}`),
+          : fileToSend
+          ? `Fichier joint : ${fileToSend.name}`
+          : ""),
       audioUrl: audioToSend?.url || null,
-      fileName: attachedFile?.name || null,
+      imageUrl: fileToSend?.isImage ? fileToSend.previewUrl : null,
+      fileName: fileToSend?.name || null,
     };
 
     const assistantId = `msg-${Date.now()}-ai`;
@@ -401,7 +476,11 @@ export default function HomePage() {
               ...c,
               title:
                 c.title === "Nouvelle discussion"
-                  ? (trimmed || "Discussion audio").slice(0, 36)
+                  ? (
+                      trimmed ||
+                      fileToSend?.name ||
+                      "Discussion audio"
+                    ).slice(0, 36)
                   : c.title,
               messages: nextMessages,
             }
@@ -430,7 +509,14 @@ export default function HomePage() {
         body: JSON.stringify({
           messages: historyForApi,
           language: targetLanguage,
-          file: attachedFile ? { name: attachedFile.name } : null,
+          file: fileToSend
+            ? {
+                name: fileToSend.name,
+                mimeType: fileToSend.mimeType,
+                base64: fileToSend.base64,
+                textContent: fileToSend.textContent,
+              }
+            : null,
           audioBase64: audioToSend?.base64 || null,
           audioMimeType: audioToSend?.mimeType || "audio/webm",
         }),
@@ -602,7 +688,8 @@ export default function HomePage() {
               Installer l&apos;application Edmond AI
             </h2>
             <p className="mt-2 text-zinc-300">
-              Si la fenêtre d&apos;installation ne s&apos;ouvre pas automatiquement :
+              Si la fenêtre d&apos;installation ne s&apos;ouvre pas
+              automatiquement :
             </p>
             <ul className="mt-3 list-disc space-y-1.5 pl-5 text-zinc-300">
               <li>
@@ -761,6 +848,14 @@ export default function HomePage() {
                         : "border border-zinc-800 bg-[#161618] text-zinc-100"
                     }`}
                   >
+                    {msg.imageUrl && (
+                      <img
+                        src={msg.imageUrl}
+                        alt={msg.fileName || "Image jointe"}
+                        className="mb-2 max-h-64 rounded-xl object-contain"
+                      />
+                    )}
+
                     {msg.content ||
                       (isLoading && msg.role === "assistant"
                         ? "Analyse de la demande..."
@@ -816,6 +911,40 @@ export default function HomePage() {
         </main>
 
         <footer className="border-t border-zinc-800 bg-[#0f1115] px-3 py-3 sm:px-6">
+          {attachedFile && (
+            <div className="mx-auto mb-2 flex w-full max-w-3xl items-center justify-between gap-3 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-zinc-200">
+              <div className="flex min-w-0 items-center gap-2.5">
+                {attachedFile.isImage && attachedFile.previewUrl ? (
+                  <img
+                    src={attachedFile.previewUrl}
+                    alt={attachedFile.name}
+                    className="h-11 w-11 rounded-lg object-cover"
+                  />
+                ) : (
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-zinc-800 text-base">
+                    📄
+                  </span>
+                )}
+                <div className="min-w-0">
+                  <p className="truncate font-medium text-white">
+                    {attachedFile.name}
+                  </p>
+                  <p className="text-[11px] text-zinc-400">
+                    {(attachedFile.size / 1024).toFixed(1)} Ko • Prêt pour
+                    analyse
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAttachedFile(null)}
+                className="rounded-lg border border-zinc-700 px-2.5 py-1 text-zinc-300 hover:bg-zinc-800"
+              >
+                ✕
+              </button>
+            </div>
+          )}
+
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -826,13 +955,14 @@ export default function HomePage() {
             <input
               ref={fileInputRef}
               type="file"
+              accept="image/*,.pdf,.txt,.md,.csv,.json,.xml,.html,.css,.js,.jsx,.ts,.tsx,.py,.java,.c,.cpp,.sql,.doc,.docx"
               className="hidden"
-              onChange={(e) => setAttachedFile(e.target.files?.[0] || null)}
+              onChange={handleFileSelect}
             />
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              aria-label="Joindre un fichier"
+              aria-label="Joindre un document ou une image"
               className="shrink-0 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-sm hover:bg-zinc-800"
             >
               📎
@@ -863,7 +993,11 @@ export default function HomePage() {
                 }
               }}
               placeholder={
-                isRecording ? "Enregistrement en cours..." : "Message Edmond AI"
+                isRecording
+                  ? "Enregistrement en cours..."
+                  : attachedFile
+                  ? "Décrivez ce que vous voulez faire avec ce fichier..."
+                  : "Message Edmond AI"
               }
               className="max-h-36 min-h-[46px] min-w-0 flex-1 resize-y rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2.5 text-sm text-white outline-none focus:border-zinc-500 sm:text-base"
             />
