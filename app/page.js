@@ -237,15 +237,43 @@ export default function HomePage() {
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);
 
+    let handleControllerChange = null;
+
     if ("serviceWorker" in navigator) {
+      let refreshing = false;
+      handleControllerChange = () => {
+        if (refreshing) return;
+        refreshing = true;
+        try {
+          if (!sessionStorage.getItem("edmond_sw_reloaded")) {
+            sessionStorage.setItem("edmond_sw_reloaded", "1");
+            window.location.reload();
+          }
+        } catch {
+          window.location.reload();
+        }
+      };
+
+      navigator.serviceWorker.addEventListener(
+        "controllerchange",
+        handleControllerChange
+      );
+
       navigator.serviceWorker
         .register("/sw.js", { scope: "/", updateViaCache: "none" })
+        .then((reg) => reg.update().catch(() => {}))
         .catch(() => {});
     }
 
     return () => {
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
+      if (handleControllerChange && "serviceWorker" in navigator) {
+        navigator.serviceWorker.removeEventListener(
+          "controllerchange",
+          handleControllerChange
+        );
+      }
     };
   }, []);
 

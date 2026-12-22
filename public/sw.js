@@ -1,4 +1,4 @@
-const CACHE_VERSION = "v4";
+const CACHE_VERSION = "v5";
 const STATIC_CACHE = `edmond-ai-static-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `edmond-ai-runtime-${CACHE_VERSION}`;
 
@@ -15,7 +15,7 @@ function isStaticAsset(url) {
     url.pathname === "/manifest.json" ||
     url.pathname === "/icon-192.png" ||
     url.pathname === "/icon-512.png" ||
-    /\.(png|jpg|jpeg|webp|svg|ico|woff2?|css|js)\$/i.test(url.pathname)
+    /\.(png|jpg|jpeg|webp|svg|ico|woff2?|css|js)$/i.test(url.pathname)
   );
 }
 
@@ -125,7 +125,6 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Ntugafate /api/* cyangwa /auth/* mu cache ya Service Worker
   if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/auth/")) {
     return;
   }
