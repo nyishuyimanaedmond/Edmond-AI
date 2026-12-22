@@ -89,7 +89,7 @@ async function extractDocxTextClient(file) {
     const zip = await JSZip.loadAsync(buffer);
     const xmlTargets = Object.keys(zip.files)
       .filter((name) =>
-        /^word\/(document|header\d*|footer\d*|footnotes|endnotes)\.xml$/i.test(
+        /^word\/(document|header\d*|footer\d*|footnotes|endnotes)\.xml\$/i.test(
           name
         )
       )
@@ -168,6 +168,9 @@ export default function HomePage() {
   const [customLanguage, setCustomLanguage] = useState("");
   const [isLoading, setIsLoading] = useState(false);
 
+  const [isOnline, setIsOnline] = useState(true);
+  const [offlineNotice, setOfflineNotice] = useState("");
+
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [showHistoryModal, setShowHistoryModal] = useState(false);
 
@@ -217,6 +220,32 @@ export default function HomePage() {
       // Ignore storage quota issues
     }
   }, [chats]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+
+    setIsOnline(navigator.onLine);
+
+    const handleOnline = () => {
+      setIsOnline(true);
+      setOfflineNotice("");
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+    };
+
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, []);
 
   useEffect(() => {
     const standalone = checkStandaloneMode();
@@ -446,6 +475,15 @@ export default function HomePage() {
 
   async function startRecording() {
     if (isRecording || isLoading) return;
+
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      setIsOnline(false);
+      setOfflineNotice(
+        "Vous êtes hors ligne. Une connexion internet est requise pour envoyer un message vocal."
+      );
+      return;
+    }
+
     stopSpeaking();
 
     try {
@@ -501,6 +539,15 @@ export default function HomePage() {
 
     if (!trimmed && !fileToSend && !audioToSend) return;
     if (isLoading) return;
+
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      setIsOnline(false);
+      setOfflineNotice(
+        "Vous êtes hors ligne. Vous pouvez lire vos discussions enregistrées, mais une connexion internet est requise pour envoyer un message ou analyser un fichier."
+      );
+      return;
+    }
+    setOfflineNotice("");
 
     stopSpeaking();
 
@@ -624,6 +671,12 @@ export default function HomePage() {
         speakText(finalReply, assistantId);
       }
     } catch {
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        setIsOnline(false);
+        setOfflineNotice(
+          "Connexion perdue. Veuillez rétablir internet pour recevoir une réponse."
+        );
+      }
       finalReply =
         "Une erreur est survenue lors de la réponse. Veuillez réessayer.";
       updateAssistantMessage(currentChatId, assistantId, finalReply);
@@ -889,6 +942,13 @@ export default function HomePage() {
                 </>
               )}
             </div>
+          </div>
+        )}
+
+        {(!isOnline || offlineNotice) && (
+          <div className="shrink-0 border-b border-amber-700/60 bg-amber-950/60 px-3 py-2 text-center text-xs text-amber-200 sm:text-sm">
+            {offlineNotice ||
+              "Mode hors ligne : consultation de l'historique uniquement. Connexion requise pour poser une question."}
           </div>
         )}
 

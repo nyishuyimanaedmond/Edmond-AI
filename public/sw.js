@@ -1,4 +1,4 @@
-const CACHE_VERSION = "edmond-ai-v1";
+const CACHE_VERSION = "edmond-ai-v2";
 const STATIC_CACHE = `edmond-ai-static-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `edmond-ai-runtime-${CACHE_VERSION}`;
 
@@ -11,11 +11,21 @@ const PRECACHE_URLS = [
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches
-      .open(STATIC_CACHE)
-      .then((cache) => cache.addAll(PRECACHE_URLS))
-      .then(() => self.skipWaiting())
-      .catch(() => self.skipWaiting())
+    caches.open(STATIC_CACHE).then(async (cache) => {
+      await Promise.all(
+        PRECACHE_URLS.map(async (url) => {
+          try {
+            const res = await fetch(url, { cache: "no-cache" });
+            if (res && res.ok) {
+              await cache.put(url, res);
+            }
+          } catch {
+            // Ignore missing optional precache asset
+          }
+        })
+      );
+      await self.skipWaiting();
+    })
   );
 });
 
@@ -40,7 +50,7 @@ function isStaticAsset(url) {
     url.pathname === "/manifest.json" ||
     url.pathname === "/icon-192.png" ||
     url.pathname === "/icon-512.png" ||
-    /\.(png|jpg|jpeg|webp|svg|ico|woff2?|css|js)$/i.test(url.pathname)
+    /\.(png|jpg|jpeg|webp|svg|ico|woff2?|css|js)\$/i.test(url.pathname)
   );
 }
 
@@ -59,18 +69,27 @@ self.addEventListener("fetch", (event) => {
   // Amafoto, CSS, JS, manifest: Cache-first + update in background
   if (isStaticAsset(url)) {
     event.respondWith(
-      caches.match(request).then((cached) => {
+      caches.match(request).then(async (cached) => {
         const networkFetch = fetch(request)
           .then((response) => {
             if (response && response.ok) {
               const copy = response.clone();
-              caches.open(RUNTIME_CACHE).then((cache) => cache.put(request, copy));
+              caches
+                .open(RUNTIME_CACHE)
+                .then((cache) => cache.put(request, copy))
+                .catch(() => {});
             }
             return response;
           })
-          .catch(() => cached);
+          .catch(() => null);
 
-        return cached || networkFetch;
+        if (cached) {
+          networkFetch.catch(() => {});
+          return cached;
+        }
+
+        const fresh = await networkFetch;
+        return fresh || Response.error();
       })
     );
     return;
@@ -83,13 +102,18 @@ self.addEventListener("fetch", (event) => {
         .then((response) => {
           if (response && response.ok) {
             const copy = response.clone();
-            caches.open(RUNTIME_CACHE).then((cache) => cache.put(request, copy));
+            caches
+              .open(RUNTIME_CACHE)
+              .then((cache) => cache.put(request, copy))
+              .catch(() => {});
           }
           return response;
         })
         .catch(async () => {
           const cachedPage = await caches.match(request);
-          return cachedPage || caches.match("/");
+          if (cachedPage) return cachedPage;
+          const cachedHome = await caches.match("/");
+          return cachedHome || Response.error();
         })
     );
   }
