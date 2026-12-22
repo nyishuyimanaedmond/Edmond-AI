@@ -1,4 +1,4 @@
-const CACHE_VERSION = "edmond-ai-v2";
+const CACHE_VERSION = "v2";
 const STATIC_CACHE = `edmond-ai-static-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `edmond-ai-runtime-${CACHE_VERSION}`;
 
@@ -9,15 +9,58 @@ const PRECACHE_URLS = [
   "/icon-512.png",
 ];
 
+function isStaticAsset(url) {
+  return (
+    url.pathname.startsWith("/_next/static/") ||
+    url.pathname === "/manifest.json" ||
+    url.pathname === "/icon-192.png" ||
+    url.pathname === "/icon-512.png" ||
+    /\.(png|jpg|jpeg|webp|svg|ico|woff2?|css|js)$/i.test(url.pathname)
+  );
+}
+
+async function putInCache(cacheName, requestOrUrl, response) {
+  if (!response || !response.ok || response.type === "opaque") return;
+  try {
+    const cache = await caches.open(cacheName);
+    await cache.put(requestOrUrl, response.clone());
+  } catch {
+    // Ignore cache write errors
+  }
+}
+
+async function findCachedNavigation(request) {
+  const exact = await caches.match(request, { ignoreSearch: false });
+  if (exact) return exact;
+
+  const withoutSearch = await caches.match(request, { ignoreSearch: true });
+  if (withoutSearch) return withoutSearch;
+
+  const root = await caches.match("/", { ignoreSearch: true });
+  if (root) return root;
+
+  const keys = await caches.keys();
+  for (const key of keys) {
+    const cache = await caches.open(key);
+    const hit =
+      (await cache.match("/", { ignoreSearch: true })) ||
+      (await cache.match(request, { ignoreSearch: true }));
+    if (hit) return hit;
+  }
+
+  return null;
+}
+
 self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(STATIC_CACHE).then(async (cache) => {
+    (async () => {
+      const cache = await caches.open(STATIC_CACHE);
       await Promise.all(
         PRECACHE_URLS.map(async (url) => {
           try {
-            const res = await fetch(url, { cache: "no-cache" });
-            if (res && res.ok) {
-              await cache.put(url, res);
+            const response = await fetch(url, { cache: "no-store" });
+            if (response && response.ok) {
+              await cache.put(url, response.clone());
             }
           } catch {
             // Ignore missing optional precache asset
@@ -25,38 +68,27 @@ self.addEventListener("install", (event) => {
         })
       );
       await self.skipWaiting();
-    })
+    })()
   );
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches
-      .keys()
-      .then((keys) =>
-        Promise.all(
-          keys
-            .filter((key) => key !== STATIC_CACHE && key !== RUNTIME_CACHE)
-            .map((key) => caches.delete(key))
-        )
-      )
-      .then(() => self.clients.claim())
+    (async () => {
+      const keys = await caches.keys();
+      await Promise.all(
+        keys
+          .filter((key) => key !== STATIC_CACHE && key !== RUNTIME_CACHE)
+          .map((key) => caches.delete(key))
+      );
+      await self.clients.claim();
+    })()
   );
 });
 
-function isStaticAsset(url) {
-  return (
-    url.pathname.startsWith("/_next/static/") ||
-    url.pathname === "/manifest.json" ||
-    url.pathname === "/icon-192.png" ||
-    url.pathname === "/icon-512.png" ||
-    /\.(png|jpg|jpeg|webp|svg|ico|woff2?|css|js)\$/i.test(url.pathname)
-  );
-}
-
 self.addEventListener("fetch", (event) => {
-  const { request } = event;
-  if (request.method !== "GET") return;
+  const request = event.request;
+  if (!request || request.method !== "GET") return;
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
@@ -66,55 +98,63 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Amafoto, CSS, JS, manifest: Cache-first + update in background
+  // Amafoto, CSS, JS, manifest: Cache-first + background refresh
   if (isStaticAsset(url)) {
     event.respondWith(
-      caches.match(request).then(async (cached) => {
-        const networkFetch = fetch(request)
-          .then((response) => {
+      (async () => {
+        const cached = await caches.match(request, { ignoreSearch: true });
+
+        const networkPromise = fetch(request)
+          .then(async (response) => {
             if (response && response.ok) {
-              const copy = response.clone();
-              caches
-                .open(RUNTIME_CACHE)
-                .then((cache) => cache.put(request, copy))
-                .catch(() => {});
+              await putInCache(RUNTIME_CACHE, request, response);
             }
             return response;
           })
           .catch(() => null);
 
         if (cached) {
-          networkFetch.catch(() => {});
+          event.waitUntil(networkPromise);
           return cached;
         }
 
-        const fresh = await networkFetch;
-        return fresh || Response.error();
-      })
+        const fresh = await networkPromise;
+        if (fresh) return fresh;
+
+        return new Response("Offline asset unavailable", {
+          status: 503,
+          statusText: "Service Unavailable",
+          headers: { "Content-Type": "text/plain; charset=utf-8" },
+        });
+      })()
     );
     return;
   }
 
-  // Impapuro za HTML / navigation: Network-first, fallback kuri cache ya "/"
+  // Impapuro za HTML / navigation: Network-first, fallback kuri "/" muri cache
   if (request.mode === "navigate") {
     event.respondWith(
-      fetch(request)
-        .then((response) => {
+      (async () => {
+        try {
+          const response = await fetch(request);
           if (response && response.ok) {
-            const copy = response.clone();
-            caches
-              .open(RUNTIME_CACHE)
-              .then((cache) => cache.put(request, copy))
-              .catch(() => {});
+            await putInCache(STATIC_CACHE, "/", response);
+            await putInCache(RUNTIME_CACHE, request, response);
           }
           return response;
-        })
-        .catch(async () => {
-          const cachedPage = await caches.match(request);
+        } catch {
+          const cachedPage = await findCachedNavigation(request);
           if (cachedPage) return cachedPage;
-          const cachedHome = await caches.match("/");
-          return cachedHome || Response.error();
-        })
+
+          return new Response(
+            "<!doctype html><html lang='fr'><head><meta charset='utf-8'/><meta name='viewport' content='width=device-width,initial-scale=1'/><title>Edmond AI — Hors ligne</title></head><body style='font-family:sans-serif;background:#0f1115;color:#f4f4f5;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center;padding:24px;'><div><h2>Edmond AI — Hors ligne</h2><p>Connectez-vous à internet au moins une fois pour charger l'interface, puis vous pourrez relire vos discussions enregistrées.</p></div></body></html>",
+            {
+              status: 503,
+              headers: { "Content-Type": "text/html; charset=utf-8" },
+            }
+          );
+        }
+      })()
     );
   }
 });
