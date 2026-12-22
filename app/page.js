@@ -1,11 +1,11 @@
-﻿a"use client";
+﻿"use client";
 
 import JSZip from "jszip";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 const STORAGE_KEY = "edmond_ai_guest_chats_v1";
 const INSTALLED_KEY = "edmond_ai_installed_v1";
-const MAX_FILE_BYTES = 12 * 1024 * 1024;
+const MAX_FILE_BYTES = 12 * 1024 * 1024; // 12 MB
 
 const AUTHOR_INFO = {
   name: "Edmond NYISHUYIMANA",
@@ -31,14 +31,35 @@ const LANGUAGES = [
 ];
 
 const TEXT_EXTENSIONS = [
-  ".txt", ".md", ".csv", ".json", ".xml", ".html", ".css", ".js", ".jsx",
-  ".ts", ".tsx", ".py", ".java", ".c", ".cpp", ".sql", ".log", ".yaml", ".yml",
+  ".txt",
+  ".md",
+  ".csv",
+  ".json",
+  ".xml",
+  ".html",
+  ".css",
+  ".js",
+  ".jsx",
+  ".ts",
+  ".tsx",
+  ".py",
+  ".java",
+  ".c",
+  ".cpp",
+  ".sql",
+  ".log",
+  ".yaml",
+  ".yml",
 ];
 
 function isTextLikeFile(file) {
   const mime = (file?.type || "").toLowerCase();
   const name = (file?.name || "").toLowerCase();
-  if (mime.startsWith("text/") || mime.includes("json") || mime.includes("csv")) {
+  if (
+    mime.startsWith("text/") ||
+    mime.includes("json") ||
+    mime.includes("csv")
+  ) {
     return true;
   }
   return TEXT_EXTENSIONS.some((ext) => name.endsWith(ext));
@@ -68,7 +89,9 @@ async function extractDocxTextClient(file) {
     const zip = await JSZip.loadAsync(buffer);
     const xmlTargets = Object.keys(zip.files)
       .filter((name) =>
-        /^word\/(document|header\d*|footer\d*|footnotes|endnotes)\.xml$/i.test(name)
+        /^word\/(document|header\d*|footer\d*|footnotes|endnotes)\.xml$/i.test(
+          name
+        )
       )
       .sort();
 
@@ -215,7 +238,9 @@ export default function HomePage() {
     window.addEventListener("offline", handleOffline);
 
     if ("serviceWorker" in navigator) {
-      navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {});
+      navigator.serviceWorker
+        .register("/sw.js", { scope: "/", updateViaCache: "none" })
+        .catch(() => {});
     }
 
     return () => {
@@ -500,12 +525,19 @@ export default function HomePage() {
   function stopRecording() {
     if (!isRecording) return;
     setIsRecording(false);
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+    if (
+      mediaRecorderRef.current &&
+      mediaRecorderRef.current.state !== "inactive"
+    ) {
       mediaRecorderRef.current.stop();
     }
   }
 
-  async function sendMessage(textToSend, retryFromIndex = null, audioPayload = null) {
+  async function sendMessage(
+    textToSend,
+    retryFromIndex = null,
+    audioPayload = null
+  ) {
     const trimmed = (textToSend ?? input).trim();
     const audioToSend = audioPayload || pendingAudio;
     const fileToSend = retryFromIndex === null ? attachedFile : null;
@@ -563,7 +595,11 @@ export default function HomePage() {
               ...c,
               title:
                 c.title === "Nouvelle discussion"
-                  ? (trimmed || fileToSend?.name || "Discussion audio").slice(0, 36)
+                  ? (
+                      trimmed ||
+                      fileToSend?.name ||
+                      "Discussion audio"
+                    ).slice(0, 36)
                   : c.title,
               messages: nextMessages,
             }
@@ -582,7 +618,9 @@ export default function HomePage() {
 
     try {
       const targetLanguage =
-        languageMode === "custom" ? customLanguage.trim() || "auto" : languageMode;
+        languageMode === "custom"
+          ? customLanguage.trim() || "auto"
+          : languageMode;
 
       const res = await fetch("/api/chat", {
         method: "POST",
@@ -603,37 +641,49 @@ export default function HomePage() {
         }),
       });
 
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
 
       const contentType = res.headers.get("content-type") || "";
+
       if (contentType.includes("application/json")) {
         const data = await res.json();
-        finalReply = data.reply || data.text || data.message || "Aucune réponse reçue.";
+        finalReply =
+          data.reply || data.text || data.message || "Aucune réponse reçue.";
         updateAssistantMessage(currentChatId, assistantId, finalReply);
       } else if (res.body) {
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let accumulated = "";
+
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
           accumulated += decoder.decode(value, { stream: true });
           updateAssistantMessage(currentChatId, assistantId, accumulated);
         }
+
         finalReply = accumulated.trim() || "Réponse vide reçue du serveur.";
         updateAssistantMessage(currentChatId, assistantId, finalReply);
       } else {
-        finalReply = (await res.text()) || "Aucune réponse reçue.";
+        const rawText = await res.text();
+        finalReply = rawText || "Aucune réponse reçue.";
         updateAssistantMessage(currentChatId, assistantId, finalReply);
       }
 
-      if (autoSpeak && finalReply) speakText(finalReply, assistantId);
+      if (autoSpeak && finalReply) {
+        speakText(finalReply, assistantId);
+      }
     } catch {
       if (typeof navigator !== "undefined" && !navigator.onLine) {
         setIsOnline(false);
-        setOfflineNotice("Connexion perdue. Veuillez rétablir internet pour recevoir une réponse.");
+        setOfflineNotice(
+          "Connexion perdue. Veuillez rétablir internet pour recevoir une réponse."
+        );
       }
-      finalReply = "Une erreur est survenue lors de la réponse. Veuillez réessayer.";
+      finalReply =
+        "Une erreur est survenue lors de la réponse. Veuillez réessayer.";
       updateAssistantMessage(currentChatId, assistantId, finalReply);
     } finally {
       setIsLoading(false);
@@ -710,7 +760,9 @@ export default function HomePage() {
         <div className="space-y-1 border-t border-zinc-800 p-3 text-xs text-zinc-400">
           <p className="font-medium text-zinc-200">Mode invité activé</p>
           <p className="truncate text-zinc-300">{AUTHOR_INFO.email}</p>
-          <p>Développé par {AUTHOR_INFO.name} • Tél: {AUTHOR_INFO.phone}</p>
+          <p>
+            Développé par {AUTHOR_INFO.name} • Tél: {AUTHOR_INFO.phone}
+          </p>
         </div>
       </aside>
 
@@ -741,8 +793,12 @@ export default function HomePage() {
                       : "border-zinc-800 bg-zinc-900/70 text-zinc-200 hover:bg-zinc-800"
                   }`}
                 >
-                  <span className="truncate pr-3">{chat.title || "Nouvelle discussion"}</span>
-                  <span className="shrink-0 text-xs text-zinc-400">{chat.messages.length} msg</span>
+                  <span className="truncate pr-3">
+                    {chat.title || "Nouvelle discussion"}
+                  </span>
+                  <span className="shrink-0 text-xs text-zinc-400">
+                    {chat.messages.length} msg
+                  </span>
                 </button>
               ))}
             </div>
@@ -753,11 +809,25 @@ export default function HomePage() {
       {showInstallHelp && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
           <div className="w-full max-w-md rounded-2xl border border-zinc-700 bg-[#151518] p-5 text-sm text-zinc-200">
-            <h2 className="text-base font-semibold text-white">Installer l&apos;application Edmond AI</h2>
+            <h2 className="text-base font-semibold text-white">
+              Installer l&apos;application Edmond AI
+            </h2>
             <p className="mt-2 text-zinc-300">
-              Android (Chrome) : ⋮ &rarr; <em>Installer l&apos;application</em>. iPhone/iPad (Safari) : Partager &rarr; <em>Sur l&apos;écran d&apos;accueil</em>.
+              Si la fenêtre d&apos;installation ne s&apos;ouvre pas
+              automatiquement :
             </p>
-            <div className="mt-4 flex justify-end">
+            <ul className="mt-3 list-disc space-y-1.5 pl-5 text-zinc-300">
+              <li>
+                <strong>Android (Chrome) :</strong> appuyez sur ⋮ puis{" "}
+                <em>Installer l&apos;application</em> ou{" "}
+                <em>Ajouter à l&apos;écran d&apos;accueil</em>.
+              </li>
+              <li>
+                <strong>iPhone / iPad (Safari) :</strong> appuyez sur Partager
+                puis <em>Sur l&apos;écran d&apos;accueil</em>.
+              </li>
+            </ul>
+            <div className="mt-4 flex justify-end gap-2">
               <button
                 type="button"
                 onClick={() => setShowInstallHelp(false)}
@@ -788,7 +858,9 @@ export default function HomePage() {
             >
               + Nouveau
             </button>
-            <h1 className="truncate text-sm font-semibold sm:text-base">Edmond AI</h1>
+            <h1 className="truncate text-sm font-semibold sm:text-base">
+              Edmond AI
+            </h1>
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
@@ -859,7 +931,8 @@ export default function HomePage() {
               ) : (
                 <>
                   <p className="truncate text-xs text-zinc-200 sm:text-sm">
-                    Ajoutez Edmond AI sur votre écran d&apos;accueil pour un accès rapide.
+                    Ajoutez Edmond AI sur votre écran d&apos;accueil pour un accès
+                    rapide.
                   </p>
                   <button
                     type="button"
@@ -867,7 +940,9 @@ export default function HomePage() {
                     disabled={installing}
                     className="shrink-0 rounded-lg bg-white px-4 py-1.5 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-60 sm:text-sm"
                   >
-                    {installing ? "Installation..." : "Installer l'application"}
+                    {installing
+                      ? "Installation..."
+                      : "Installer l'application"}
                   </button>
                 </>
               )}
@@ -912,10 +987,18 @@ export default function HomePage() {
                         className="mb-2 max-h-64 rounded-xl object-contain"
                       />
                     )}
+
                     {msg.content ||
-                      (isLoading && msg.role === "assistant" ? "Analyse de la demande..." : "")}
+                      (isLoading && msg.role === "assistant"
+                        ? "Analyse de la demande..."
+                        : "")}
+
                     {msg.audioUrl && (
-                      <audio controls src={msg.audioUrl} className="mt-2 max-w-full" />
+                      <audio
+                        controls
+                        src={msg.audioUrl}
+                        className="mt-2 max-w-full"
+                      />
                     )}
                   </div>
 
@@ -926,7 +1009,9 @@ export default function HomePage() {
                         onClick={() => speakText(msg.content, msg.id)}
                         className="hover:text-zinc-200"
                       >
-                        {speakingMessageId === msg.id ? "⏹ Arrêter" : "🔊 Écouter"}
+                        {speakingMessageId === msg.id
+                          ? "⏹ Arrêter"
+                          : "🔊 Écouter"}
                       </button>
                       <button
                         type="button"
@@ -974,7 +1059,9 @@ export default function HomePage() {
                     </span>
                   )}
                   <div className="min-w-0">
-                    <p className="truncate font-medium text-white">{attachedFile.name}</p>
+                    <p className="truncate font-medium text-white">
+                      {attachedFile.name}
+                    </p>
                     <p className="text-[11px] text-zinc-400">
                       {(attachedFile.size / 1024).toFixed(1)} Ko •{" "}
                       {attachedFile.isImage
@@ -1074,7 +1161,8 @@ export default function HomePage() {
           </div>
 
           <p className="mx-auto mt-2 max-w-3xl text-center text-[11px] text-zinc-500">
-            Développé par {AUTHOR_INFO.name} • Tél: {AUTHOR_INFO.phone} • {AUTHOR_INFO.email}
+            Développé par {AUTHOR_INFO.name} • Tél: {AUTHOR_INFO.phone} •{" "}
+            {AUTHOR_INFO.email}
           </p>
         </footer>
       </div>
