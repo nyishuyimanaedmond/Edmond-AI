@@ -1,5 +1,6 @@
 ﻿"use client";
 
+import JSZip from "jszip";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 const STORAGE_KEY = "edmond_ai_guest_chats_v1";
@@ -71,6 +72,49 @@ function isDocxFile(file) {
     file?.type ===
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
   );
+}
+
+function decodeXmlEntities(text = "") {
+  return text
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'");
+}
+
+async function extractDocxTextClient(file) {
+  try {
+    const buffer = await file.arrayBuffer();
+    const zip = await JSZip.loadAsync(buffer);
+    const xmlTargets = Object.keys(zip.files)
+      .filter((name) =>
+        /^word\/(document|header\d*|footer\d*|footnotes|endnotes)\.xml$/i.test(
+          name
+        )
+      )
+      .sort();
+
+    const chunks = [];
+    for (const target of xmlTargets) {
+      const xml = await zip.files[target].async("string");
+      const text = decodeXmlEntities(
+        xml
+          .replace(/<\/w:p>/g, "\n")
+          .replace(/<\/w:tr>/g, "\n")
+          .replace(/<w:tab\s*\/?>/g, "\t")
+          .replace(/<w:br\s*\/?>/g, "\n")
+          .replace(/<[^>]+>/g, " ")
+      )
+        .replace(/[ \t]+\n/g, "\n")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+      if (text) chunks.push(text);
+    }
+    return chunks.join("\n\n").trim();
+  } catch {
+    return "";
+  }
 }
 
 function getSpeechLang(languageMode, customLanguage) {
@@ -275,7 +319,14 @@ export default function HomePage() {
         isImage || mimeType === "application/pdf" || docx
           ? await blobToBase64(file)
           : null;
-      const textContent = textLike ? await file.text() : null;
+
+      let textContent = null;
+      if (textLike) {
+        textContent = await file.text();
+      } else if (docx) {
+        textContent = await extractDocxTextClient(file);
+      }
+
       const previewUrl = isImage ? URL.createObjectURL(file) : null;
 
       setAttachedFile({
@@ -467,7 +518,7 @@ export default function HomePage() {
         (audioToSend
           ? "Question audio envoyée"
           : fileToSend
-          ? `Fichier joint : ${fileToSend.name}`
+          ? `Analyser et répondre à : ${fileToSend.name}`
           : ""),
       audioUrl: audioToSend?.url || null,
       imageUrl: fileToSend?.isImage ? fileToSend.previewUrl : null,
@@ -947,18 +998,32 @@ export default function HomePage() {
                       {attachedFile.name}
                     </p>
                     <p className="text-[11px] text-zinc-400">
-                      {(attachedFile.size / 1024).toFixed(1)} Ko • Prêt à
-                      envoyer
+                      {(attachedFile.size / 1024).toFixed(1)} Ko •{" "}
+                      {attachedFile.isImage
+                        ? "Image prête"
+                        : attachedFile.textContent
+                        ? "Texte extrait"
+                        : "Prêt pour analyse"}
                     </p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setAttachedFile(null)}
-                  className="rounded-lg border border-zinc-700 px-2.5 py-1 text-zinc-300 hover:bg-zinc-800"
-                >
-                  ✕
-                </button>
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => sendMessage(input || "Analyser et corriger")}
+                    disabled={isLoading}
+                    className="rounded-lg bg-white px-3 py-1 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-50"
+                  >
+                    Analyser
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAttachedFile(null)}
+                    className="rounded-lg border border-zinc-700 px-2.5 py-1 text-zinc-300 hover:bg-zinc-800"
+                  >
+                    ✕
+                  </button>
+                </div>
               </div>
             )}
 

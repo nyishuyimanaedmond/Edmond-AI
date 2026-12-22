@@ -1,4 +1,5 @@
 ﻿import { GoogleGenAI } from "@google/genai";
+import JSZip from "jszip";
 import mammoth from "mammoth";
 
 export const runtime = "nodejs";
@@ -9,12 +10,57 @@ function getClient() {
   return new GoogleGenAI({ apiKey });
 }
 
-async function extractDocxText(base64Data) {
+function decodeXmlEntities(text = "") {
+  return text
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'");
+}
+
+function extractTextFromXml(xml = "") {
+  const withBreaks = xml
+    .replace(/<\/w:p>/g, "\n")
+    .replace(/<\/w:tr>/g, "\n")
+    .replace(/<w:tab\s*\/?>/g, "\t")
+    .replace(/<w:br\s*\/?>/g, "\n");
+  const stripped = withBreaks.replace(/<[^>]+>/g, " ");
+  return decodeXmlEntities(stripped)
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+async function extractDocxTextWithFallback(base64Data) {
   if (!base64Data) return "";
+  const buffer = Buffer.from(base64Data, "base64");
+
   try {
-    const buffer = Buffer.from(base64Data, "base64");
     const result = await mammoth.extractRawText({ buffer });
-    return (result?.value || "").trim();
+    const text = (result?.value || "").trim();
+    if (text) return text;
+  } catch {
+    // Fallback to JSZip XML parsing
+  }
+
+  try {
+    const zip = await JSZip.loadAsync(buffer);
+    const xmlTargets = Object.keys(zip.files)
+      .filter((name) =>
+        /^word\/(document|header\d*|footer\d*|footnotes|endnotes)\.xml$/i.test(
+          name
+        )
+      )
+      .sort();
+
+    const chunks = [];
+    for (const target of xmlTargets) {
+      const xml = await zip.files[target].async("string");
+      const parsed = extractTextFromXml(xml);
+      if (parsed) chunks.push(parsed);
+    }
+    return chunks.join("\n\n").trim();
   } catch {
     return "";
   }
@@ -54,7 +100,7 @@ function buildSystemInstruction(
   }
   if (hasDocument) {
     mediaRules.push(
-      "A document/file is attached: use ONLY the real extracted content provided below. If the file could not be read (e.g. unsupported binary format like .pkt or empty .docx), say clearly that it could not be read instead of inventing contents."
+      "A document/file is attached: use ONLY the real extracted content provided below. If no text could be extracted, state clearly in the user's language that the file could not be read automatically and ask for PDF/TXT or pasted text—never invent contents."
     );
   }
 
@@ -101,7 +147,7 @@ async function toContents(messages = [], payload = {}) {
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 
   if (isDocx && file?.base64 && !extractedDocText) {
-    extractedDocText = await extractDocxText(file.base64);
+    extractedDocText = await extractDocxTextWithFallback(file.base64);
   }
 
   if (file?.base64 && file?.mimeType && !isDocx) {
