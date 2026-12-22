@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 const STORAGE_KEY = "edmond_ai_guest_chats_v1";
 const INSTALLED_KEY = "edmond_ai_installed_v1";
-const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MB
+const MAX_FILE_BYTES = 12 * 1024 * 1024; // 12 MB
 
 const AUTHOR_INFO = {
   name: "Edmond NYISHUYIMANA",
@@ -54,10 +54,23 @@ const TEXT_EXTENSIONS = [
 function isTextLikeFile(file) {
   const mime = (file?.type || "").toLowerCase();
   const name = (file?.name || "").toLowerCase();
-  if (mime.startsWith("text/") || mime.includes("json") || mime.includes("csv")) {
+  if (
+    mime.startsWith("text/") ||
+    mime.includes("json") ||
+    mime.includes("csv")
+  ) {
     return true;
   }
   return TEXT_EXTENSIONS.some((ext) => name.endsWith(ext));
+}
+
+function isDocxFile(file) {
+  const name = (file?.name || "").toLowerCase();
+  return (
+    name.endsWith(".docx") ||
+    file?.type ===
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+  );
 }
 
 function getSpeechLang(languageMode, customLanguage) {
@@ -121,7 +134,6 @@ export default function HomePage() {
   const [showInstallHelp, setShowInstallHelp] = useState(false);
   const [installing, setInstalling] = useState(false);
 
-  // { name, mimeType, size, isImage, previewUrl, base64, textContent }
   const [attachedFile, setAttachedFile] = useState(null);
 
   const [isRecording, setIsRecording] = useState(false);
@@ -248,18 +260,19 @@ export default function HomePage() {
     if (!file) return;
 
     if (file.size > MAX_FILE_BYTES) {
-      alert("Fichier trop volumineux (maximum 10 Mo).");
+      alert("Fichier trop volumineux (maximum 12 Mo).");
       e.target.value = "";
       return;
     }
 
     const mimeType = file.type || "application/octet-stream";
     const isImage = mimeType.startsWith("image/");
+    const docx = isDocxFile(file);
     const textLike = isTextLikeFile(file);
 
     try {
       const base64 =
-        isImage || mimeType === "application/pdf"
+        isImage || mimeType === "application/pdf" || docx
           ? await blobToBase64(file)
           : null;
       const textContent = textLike ? await file.text() : null;
@@ -270,10 +283,13 @@ export default function HomePage() {
         mimeType,
         size: file.size,
         isImage,
+        isDocx: docx,
         previewUrl,
         base64,
         textContent,
       });
+
+      setTimeout(() => inputRef.current?.focus(), 60);
     } catch {
       alert("Impossible de lire ce fichier.");
     } finally {
@@ -911,106 +927,108 @@ export default function HomePage() {
         </main>
 
         <footer className="border-t border-zinc-800 bg-[#0f1115] px-3 py-3 sm:px-6">
-          {attachedFile && (
-            <div className="mx-auto mb-2 flex w-full max-w-3xl items-center justify-between gap-3 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-zinc-200">
-              <div className="flex min-w-0 items-center gap-2.5">
-                {attachedFile.isImage && attachedFile.previewUrl ? (
-                  <img
-                    src={attachedFile.previewUrl}
-                    alt={attachedFile.name}
-                    className="h-11 w-11 rounded-lg object-cover"
-                  />
-                ) : (
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-zinc-800 text-base">
-                    📄
-                  </span>
-                )}
-                <div className="min-w-0">
-                  <p className="truncate font-medium text-white">
-                    {attachedFile.name}
-                  </p>
-                  <p className="text-[11px] text-zinc-400">
-                    {(attachedFile.size / 1024).toFixed(1)} Ko • Prêt pour
-                    analyse
-                  </p>
+          <div className="mx-auto w-full max-w-3xl rounded-2xl border border-zinc-700/90 bg-[#17191f] p-2">
+            {attachedFile && (
+              <div className="mb-2 flex items-center justify-between gap-3 rounded-xl border border-zinc-700/70 bg-zinc-900/90 px-3 py-2 text-xs text-zinc-200">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  {attachedFile.isImage && attachedFile.previewUrl ? (
+                    <img
+                      src={attachedFile.previewUrl}
+                      alt={attachedFile.name}
+                      className="h-11 w-11 rounded-lg object-cover"
+                    />
+                  ) : (
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-zinc-800 text-base">
+                      📄
+                    </span>
+                  )}
+                  <div className="min-w-0">
+                    <p className="truncate font-medium text-white">
+                      {attachedFile.name}
+                    </p>
+                    <p className="text-[11px] text-zinc-400">
+                      {(attachedFile.size / 1024).toFixed(1)} Ko • Prêt à
+                      envoyer
+                    </p>
+                  </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setAttachedFile(null)}
+                  className="rounded-lg border border-zinc-700 px-2.5 py-1 text-zinc-300 hover:bg-zinc-800"
+                >
+                  ✕
+                </button>
               </div>
+            )}
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                sendMessage(input);
+              }}
+              className="flex items-end gap-2"
+            >
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*,.pdf,.docx,.txt,.md,.csv,.json,.xml,.html,.css,.js,.jsx,.ts,.tsx,.py,.java,.c,.cpp,.sql,.log,.yaml,.yml"
+                className="hidden"
+                onChange={handleFileSelect}
+              />
               <button
                 type="button"
-                onClick={() => setAttachedFile(null)}
-                className="rounded-lg border border-zinc-700 px-2.5 py-1 text-zinc-300 hover:bg-zinc-800"
+                onClick={() => fileInputRef.current?.click()}
+                aria-label="Joindre un document ou une image"
+                className="shrink-0 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-sm hover:bg-zinc-800"
               >
-                ✕
+                📎
               </button>
-            </div>
-          )}
 
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              sendMessage(input);
-            }}
-            className="mx-auto flex w-full max-w-3xl items-end gap-2"
-          >
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*,.pdf,.txt,.md,.csv,.json,.xml,.html,.css,.js,.jsx,.ts,.tsx,.py,.java,.c,.cpp,.sql,.doc,.docx"
-              className="hidden"
-              onChange={handleFileSelect}
-            />
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              aria-label="Joindre un document ou une image"
-              className="shrink-0 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-sm hover:bg-zinc-800"
-            >
-              📎
-            </button>
+              <button
+                type="button"
+                onClick={isRecording ? stopRecording : startRecording}
+                aria-label="Message vocal"
+                className={`shrink-0 rounded-xl border px-3 py-2.5 text-sm font-medium ${
+                  isRecording
+                    ? "animate-pulse border-red-500 bg-red-950 text-red-200"
+                    : "border-zinc-700 bg-zinc-900 text-zinc-100 hover:bg-zinc-800"
+                }`}
+              >
+                {isRecording ? "⏹" : "🎤"}
+              </button>
 
-            <button
-              type="button"
-              onClick={isRecording ? stopRecording : startRecording}
-              aria-label="Message vocal"
-              className={`shrink-0 rounded-xl border px-3 py-2.5 text-sm font-medium ${
-                isRecording
-                  ? "animate-pulse border-red-500 bg-red-950 text-red-200"
-                  : "border-zinc-700 bg-zinc-900 text-zinc-100 hover:bg-zinc-800"
-              }`}
-            >
-              {isRecording ? "⏹" : "🎤"}
-            </button>
-
-            <textarea
-              ref={inputRef}
-              rows={1}
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  sendMessage(input);
+              <textarea
+                ref={inputRef}
+                rows={1}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    sendMessage(input);
+                  }
+                }}
+                placeholder={
+                  isRecording
+                    ? "Enregistrement en cours..."
+                    : attachedFile
+                    ? "Écrivez ce que vous voulez faire avec ce fichier..."
+                    : "Message Edmond AI"
                 }
-              }}
-              placeholder={
-                isRecording
-                  ? "Enregistrement en cours..."
-                  : attachedFile
-                  ? "Décrivez ce que vous voulez faire avec ce fichier..."
-                  : "Message Edmond AI"
-              }
-              className="max-h-36 min-h-[46px] min-w-0 flex-1 resize-y rounded-xl border border-zinc-700 bg-zinc-900 px-3.5 py-2.5 text-sm text-white outline-none focus:border-zinc-500 sm:text-base"
-            />
+                className="max-h-36 min-h-[44px] min-w-0 flex-1 resize-y bg-transparent px-2.5 py-2 text-sm text-white outline-none sm:text-base"
+              />
 
-            <button
-              type="submit"
-              disabled={isLoading}
-              aria-label="Envoyer"
-              className="shrink-0 rounded-xl bg-white px-4 py-2.5 text-sm font-medium text-black hover:bg-zinc-200 disabled:opacity-50"
-            >
-              ➤
-            </button>
-          </form>
+              <button
+                type="submit"
+                disabled={isLoading}
+                aria-label="Envoyer"
+                className="shrink-0 rounded-xl bg-white px-4 py-2.5 text-sm font-medium text-black hover:bg-zinc-200 disabled:opacity-50"
+              >
+                ➤
+              </button>
+            </form>
+          </div>
 
           <p className="mx-auto mt-2 max-w-3xl text-center text-[11px] text-zinc-500">
             Développé par {AUTHOR_INFO.name} • Tél: {AUTHOR_INFO.phone} •{" "}

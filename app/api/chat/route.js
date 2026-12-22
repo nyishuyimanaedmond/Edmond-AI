@@ -1,4 +1,5 @@
 ﻿import { GoogleGenAI } from "@google/genai";
+import mammoth from "mammoth";
 
 export const runtime = "nodejs";
 
@@ -6,6 +7,17 @@ function getClient() {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error("Missing GEMINI_API_KEY");
   return new GoogleGenAI({ apiKey });
+}
+
+async function extractDocxText(base64Data) {
+  if (!base64Data) return "";
+  try {
+    const buffer = Buffer.from(base64Data, "base64");
+    const result = await mammoth.extractRawText({ buffer });
+    return (result?.value || "").trim();
+  } catch {
+    return "";
+  }
 }
 
 function buildSystemInstruction(
@@ -32,22 +44,17 @@ function buildSystemInstruction(
   const mediaRules = [];
   if (hasAudio) {
     mediaRules.push(
-      "An audio clip is attached: listen carefully and answer directly and accurately what was asked. If unclear, ask briefly for clarification in that same language."
+      "An audio clip is attached: listen carefully and answer directly and accurately what was asked."
     );
   }
   if (hasImage) {
     mediaRules.push(
-      "An image is attached: inspect it carefully and follow the user's instructions strictly based on BOTH the image and the user's text (including rewrites, edits, extractions, or analysis)."
+      "An image is attached: inspect it carefully and follow the user's instructions strictly based on BOTH the image and the user's text."
     );
   }
   if (hasDocument) {
     mediaRules.push(
-      "A document/file is attached: read its actual content carefully and answer using the real facts inside it. Never invent file contents."
-    );
-  }
-  if (mediaRules.length === 0) {
-    mediaRules.push(
-      "If a question is ambiguous or lacks context, be concise and accurate rather than guessing."
+      "A document/file is attached: use ONLY the real extracted content provided below. If the file could not be read (e.g. unsupported binary format like .pkt or empty .docx), say clearly that it could not be read instead of inventing contents."
     );
   }
 
@@ -58,7 +65,7 @@ function buildSystemInstruction(
   ].join(" ");
 }
 
-function toContents(messages = [], payload = {}) {
+async function toContents(messages = [], payload = {}) {
   const {
     file = null,
     audioBase64 = null,
@@ -86,7 +93,18 @@ function toContents(messages = [], payload = {}) {
     });
   }
 
-  if (file?.base64 && file?.mimeType) {
+  let extractedDocText = file?.textContent || "";
+  const lowerName = (file?.name || "").toLowerCase();
+  const isDocx =
+    lowerName.endsWith(".docx") ||
+    file?.mimeType ===
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+  if (isDocx && file?.base64 && !extractedDocText) {
+    extractedDocText = await extractDocxText(file.base64);
+  }
+
+  if (file?.base64 && file?.mimeType && !isDocx) {
     extraParts.push({
       inlineData: {
         mimeType: file.mimeType,
@@ -95,25 +113,22 @@ function toContents(messages = [], payload = {}) {
     });
   }
 
-  if (file?.textContent) {
+  if (extractedDocText) {
     extraParts.push({
-      text: `\n[Contenu du document "${file.name || "fichier"}"]\n${String(
-        file.textContent
-      ).slice(0, 60000)}`,
+      text: `\n[Contenu extrait du document "${file.name || "fichier"}"]\n${extractedDocText.slice(0, 60000)}`,
     });
-  } else if (file?.name && !file?.base64) {
+  } else if (file?.name) {
     extraParts.push({
-      text: `\n[Fichier joint : ${file.name} (${file.mimeType || "type inconnu"})]`,
+      text: `\n[Fichier joint : ${file.name} (${file.mimeType || "format binaire"}) — aucun texte n'a pu être extrait automatiquement.]`,
     });
   }
 
   if (extraParts.length > 0) {
-    const promptText =
-      file?.mimeType?.startsWith("image/")
-        ? "Analyse cette image et applique exactement les instructions de l'utilisateur en te basant sur l'image et son texte."
-        : audioBase64
-        ? "Écoute cet audio attentivement et réponds précisément à la question posée."
-        : "Utilise le document joint pour répondre précisément à la demande de l'utilisateur.";
+    const promptText = file?.mimeType?.startsWith("image/")
+      ? "Analyse cette image et réponds exactement à la demande de l'utilisateur en te basant sur l'image et son texte."
+      : audioBase64
+      ? "Écoute cet audio attentivement et réponds précisément à la question posée."
+      : "Analyse le document joint et réponds précisément et fidèlement à la demande de l'utilisateur.";
 
     extraParts.push({ text: promptText });
 
@@ -135,7 +150,7 @@ export async function POST(req) {
     const audioBase64 = body?.audioBase64 || null;
     const audioMimeType = body?.audioMimeType || "audio/webm";
 
-    const contents = toContents(messages, {
+    const contents = await toContents(messages, {
       file,
       audioBase64,
       audioMimeType,
@@ -182,7 +197,7 @@ export async function POST(req) {
             contents,
             config: {
               systemInstruction,
-              temperature: 0.3,
+              temperature: 0.25,
             },
           });
           break;
