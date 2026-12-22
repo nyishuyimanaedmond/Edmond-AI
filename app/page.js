@@ -639,7 +639,7 @@ export default function HomePage() {
   const savedChatsCount = chats.filter((c) => c.messages.length > 0).length;
 
   return (
-    <div className="flex min-h-dvh w-full overflow-x-hidden bg-[#0f1115] text-zinc-100">
+    <div className="flex h-dvh w-full overflow-hidden bg-[#0f1115] text-zinc-100">
       {sidebarOpen && (
         <button
           type="button"
@@ -782,8 +782,8 @@ export default function HomePage() {
         </div>
       )}
 
-      <div className="flex min-w-0 flex-1 flex-col overflow-x-hidden">
-        <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800/80 bg-[#0f1115]/95 px-3 py-2.5 backdrop-blur sm:px-4">
+      <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
+        <header className="z-20 flex shrink-0 items-center justify-between gap-2 border-b border-zinc-800/80 bg-[#0f1115] px-3 py-2 sm:px-4">
           <div className="flex min-w-0 items-center gap-2">
             <button
               type="button"
@@ -805,7 +805,7 @@ export default function HomePage() {
             </h1>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={() => setShowHistoryModal(true)}
@@ -833,7 +833,7 @@ export default function HomePage() {
               value={languageMode}
               onChange={(e) => setLanguageMode(e.target.value)}
               aria-label="Langue de réponse"
-              className="max-w-[155px] rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-xs text-zinc-100 outline-none sm:max-w-none sm:text-sm"
+              className="max-w-[165px] rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-xs text-zinc-100 outline-none sm:text-sm"
             >
               {LANGUAGES.map((lang) => (
                 <option key={lang.value} value={lang.value}>
@@ -855,24 +855,24 @@ export default function HomePage() {
         </header>
 
         {!isStandalone && (
-          <div className="border-b border-zinc-800 bg-[#16181d] px-3 py-2.5 sm:px-6">
-            <div className="mx-auto flex w-full max-w-3xl flex-wrap items-center justify-between gap-2">
+          <div className="shrink-0 border-b border-zinc-800 bg-[#16181d] px-3 py-2 sm:px-6">
+            <div className="mx-auto flex w-full max-w-3xl items-center justify-between gap-2">
               {showOpenBanner || isInstalled ? (
                 <>
-                  <p className="text-xs font-medium text-emerald-300 sm:text-sm">
+                  <p className="truncate text-xs font-medium text-emerald-300 sm:text-sm">
                     Edmond AI est installée sur votre appareil.
                   </p>
                   <button
                     type="button"
                     onClick={handleOpenApp}
-                    className="rounded-lg bg-emerald-500 px-4 py-1.5 text-xs font-semibold text-black hover:bg-emerald-400 sm:text-sm"
+                    className="shrink-0 rounded-lg bg-emerald-500 px-4 py-1.5 text-xs font-semibold text-black hover:bg-emerald-400 sm:text-sm"
                   >
                     Ouvrir
                   </button>
                 </>
               ) : (
                 <>
-                  <p className="text-xs text-zinc-200 sm:text-sm">
+                  <p className="truncate text-xs text-zinc-200 sm:text-sm">
                     Ajoutez Edmond AI sur votre écran d&apos;accueil pour un accès
                     rapide.
                   </p>
@@ -880,7 +880,7 @@ export default function HomePage() {
                     type="button"
                     onClick={handleInstallApp}
                     disabled={installing}
-                    className="rounded-lg bg-white px-4 py-1.5 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-60 sm:text-sm"
+                    className="shrink-0 rounded-lg bg-white px-4 py-1.5 text-xs font-semibold text-black hover:bg-zinc-200 disabled:opacity-60 sm:text-sm"
                   >
                     {installing
                       ? "Installation..."
@@ -892,7 +892,7 @@ export default function HomePage() {
           </div>
         )}
 
-        <main className="flex-1 overflow-y-auto overflow-x-hidden px-3 py-5 sm:px-6">
+        <main className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-3 py-5 sm:px-6">
           <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
             {activeChat.messages.length === 0 ? (
               <div className="my-auto flex flex-col items-center justify-center py-10 text-center">
@@ -977,7 +977,7 @@ export default function HomePage() {
           </div>
         </main>
 
-        <footer className="border-t border-zinc-800 bg-[#0f1115] px-3 py-3 sm:px-6">
+        <footer className="shrink-0 border-t border-zinc-800 bg-[#0f1115] px-3 py-3 sm:px-6">
           <div className="mx-auto w-full max-w-3xl rounded-2xl border border-zinc-700/90 bg-[#17191f] p-2">
             {attachedFile && (
               <div className="mb-2 flex items-center justify-between gap-3 rounded-xl border border-zinc-700/70 bg-zinc-900/90 px-3 py-2 text-xs text-zinc-200">
