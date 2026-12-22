@@ -48,9 +48,7 @@ async function extractDocxTextWithFallback(base64Data) {
     const zip = await JSZip.loadAsync(buffer);
     const xmlTargets = Object.keys(zip.files)
       .filter((name) =>
-        /^word\/(document|header\d*|footer\d*|footnotes|endnotes)\.xml$/i.test(
-          name
-        )
+        /^word\/(document|header\d*|footer\d*|footnotes|endnotes)\.xml$/i.test(name)
       )
       .sort();
 
@@ -82,25 +80,17 @@ function buildSystemInstruction(
         "Detect its single language (including informal spellings like 'habaligani' = Swahili, 'amakuru' = Kirundi/Kinyarwanda, etc.).",
         "If an audio message is attached and there is no text, detect the single language spoken in the audio.",
         "Reply EXCLUSIVELY and 100% in that ONE language.",
-        "NEVER mix languages. NEVER greet in multiple languages (do NOT say 'Bonjour! Hello! Jambo! Amakuru!').",
+        "NEVER mix languages. NEVER greet in multiple languages.",
         "IGNORE the languages used in earlier messages in the conversation history.",
       ].join(" ")
-    : `CRITICAL LANGUAGE RULE: Reply EXCLUSIVELY and 100% in ${lang}. NEVER mix languages. Unless the user explicitly asks to translate something, do not output words in other languages.`;
+    : `CRITICAL LANGUAGE RULE: Reply EXCLUSIVELY and 100% in ${lang}. NEVER mix languages.`;
 
   const mediaRules = [];
-  if (hasAudio) {
-    mediaRules.push(
-      "An audio clip is attached: listen carefully and answer directly and accurately what was asked."
-    );
-  }
-  if (hasImage) {
-    mediaRules.push(
-      "An image is attached: inspect it carefully and follow the user's instructions strictly based on BOTH the image and the user's text."
-    );
-  }
+  if (hasAudio) mediaRules.push("An audio clip is attached: listen carefully and answer directly.");
+  if (hasImage) mediaRules.push("An image is attached: inspect it carefully and follow the user's instructions.");
   if (hasDocument) {
     mediaRules.push(
-      "A document/file is attached: use ONLY the real extracted content provided below. If no text could be extracted, state clearly in the user's language that the file could not be read automatically and ask for PDF/TXT or pasted text—never invent contents."
+      "A document/file is attached: use ONLY the real extracted content provided below. If no text could be extracted, state clearly that the file could not be read automatically."
     );
   }
 
@@ -112,17 +102,11 @@ function buildSystemInstruction(
 }
 
 async function toContents(messages = [], payload = {}) {
-  const {
-    file = null,
-    audioBase64 = null,
-    audioMimeType = "audio/webm",
-  } = payload;
+  const { file = null, audioBase64 = null, audioMimeType = "audio/webm" } = payload;
 
   const safeMessages = Array.isArray(messages) ? messages : [];
   const contents = safeMessages
-    .filter(
-      (m) => m && typeof m.content === "string" && m.content.trim().length > 0
-    )
+    .filter((m) => m && typeof m.content === "string" && m.content.trim().length > 0)
     .map((m) => ({
       role: m.role === "assistant" ? "model" : "user",
       parts: [{ text: m.content }],
@@ -132,10 +116,7 @@ async function toContents(messages = [], payload = {}) {
 
   if (audioBase64) {
     extraParts.push({
-      inlineData: {
-        mimeType: audioMimeType || "audio/webm",
-        data: audioBase64,
-      },
+      inlineData: { mimeType: audioMimeType || "audio/webm", data: audioBase64 },
     });
   }
 
@@ -152,10 +133,7 @@ async function toContents(messages = [], payload = {}) {
 
   if (file?.base64 && file?.mimeType && !isDocx) {
     extraParts.push({
-      inlineData: {
-        mimeType: file.mimeType,
-        data: file.base64,
-      },
+      inlineData: { mimeType: file.mimeType, data: file.base64 },
     });
   }
 
@@ -177,11 +155,7 @@ async function toContents(messages = [], payload = {}) {
       : "Analyse le document joint et réponds précisément et fidèlement à la demande de l'utilisateur.";
 
     extraParts.push({ text: promptText });
-
-    contents.push({
-      role: "user",
-      parts: extraParts,
-    });
+    contents.push({ role: "user", parts: extraParts });
   }
 
   return contents;
@@ -196,12 +170,7 @@ export async function POST(req) {
     const audioBase64 = body?.audioBase64 || null;
     const audioMimeType = body?.audioMimeType || "audio/webm";
 
-    const contents = await toContents(messages, {
-      file,
-      audioBase64,
-      audioMimeType,
-    });
-
+    const contents = await toContents(messages, { file, audioBase64, audioMimeType });
     if (contents.length === 0) {
       return Response.json({ error: "No messages provided" }, { status: 400 });
     }
@@ -216,8 +185,7 @@ export async function POST(req) {
 
     const ai = getClient();
     const primaryModel = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
-    const fallbackModel =
-      process.env.GEMINI_FALLBACK_MODEL || "gemini-3.5-flash-lite";
+    const fallbackModel = process.env.GEMINI_FALLBACK_MODEL || "gemini-3.5-flash-lite";
 
     const systemInstruction = buildSystemInstruction(
       language,
@@ -241,10 +209,7 @@ export async function POST(req) {
           streamResult = await ai.models.generateContentStream({
             model,
             contents,
-            config: {
-              systemInstruction,
-              temperature: 0.25,
-            },
+            config: { systemInstruction, temperature: 0.25 },
           });
           break;
         } catch (err) {
@@ -259,12 +224,8 @@ export async function POST(req) {
     }
 
     if (!streamResult) {
-      console.error("Edmond AI /api/chat error:", lastError);
       return Response.json(
-        {
-          error: "Gemini request failed",
-          details: lastError?.message || "Unknown error",
-        },
+        { error: "Gemini request failed", details: lastError?.message || "Unknown error" },
         { status: lastError?.status || 502 }
       );
     }
@@ -279,7 +240,6 @@ export async function POST(req) {
           }
           controller.close();
         } catch (streamErr) {
-          console.error("Edmond AI stream error:", streamErr);
           controller.error(streamErr);
         }
       },
@@ -293,7 +253,6 @@ export async function POST(req) {
       },
     });
   } catch (err) {
-    console.error("Edmond AI route crash:", err);
     return Response.json(
       { error: "Server error", details: err?.message || "Unknown error" },
       { status: 500 }

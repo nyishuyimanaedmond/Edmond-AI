@@ -1,4 +1,4 @@
-const CACHE_VERSION = "v2";
+const CACHE_VERSION = "v4";
 const STATIC_CACHE = `edmond-ai-static-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `edmond-ai-runtime-${CACHE_VERSION}`;
 
@@ -15,7 +15,7 @@ function isStaticAsset(url) {
     url.pathname === "/manifest.json" ||
     url.pathname === "/icon-192.png" ||
     url.pathname === "/icon-512.png" ||
-    /\.(png|jpg|jpeg|webp|svg|ico|woff2?|css|js)$/i.test(url.pathname)
+    /\.(png|jpg|jpeg|webp|svg|ico|woff2?|css|js)\$/i.test(url.pathname)
   );
 }
 
@@ -27,6 +27,34 @@ async function putInCache(cacheName, requestOrUrl, response) {
   } catch {
     // Ignore cache write errors
   }
+}
+
+async function cacheHomeAssetsFromHtml(htmlText) {
+  if (!htmlText) return;
+  const matches = new Set();
+  const regex = /(?:src|href)=["'](\/_next\/static\/[^"']+)["']/g;
+  let match = regex.exec(htmlText);
+  while (match) {
+    matches.add(match[1]);
+    match = regex.exec(htmlText);
+  }
+  if (matches.size === 0) return;
+
+  const cache = await caches.open(RUNTIME_CACHE);
+  await Promise.all(
+    Array.from(matches).map(async (assetPath) => {
+      try {
+        const existing = await cache.match(assetPath);
+        if (existing) return;
+        const res = await fetch(assetPath, { cache: "no-store" });
+        if (res && res.ok) {
+          await cache.put(assetPath, res.clone());
+        }
+      } catch {
+        // Ignore single asset failure
+      }
+    })
+  );
 }
 
 async function findCachedNavigation(request) {
@@ -61,6 +89,10 @@ self.addEventListener("install", (event) => {
             const response = await fetch(url, { cache: "no-store" });
             if (response && response.ok) {
               await cache.put(url, response.clone());
+              if (url === "/") {
+                const html = await response.clone().text();
+                await cacheHomeAssetsFromHtml(html);
+              }
             }
           } catch {
             // Ignore missing optional precache asset
@@ -98,7 +130,6 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Amafoto, CSS, JS, manifest: Cache-first + background refresh
   if (isStaticAsset(url)) {
     event.respondWith(
       (async () => {
@@ -131,7 +162,6 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Impapuro za HTML / navigation: Network-first, fallback kuri "/" muri cache
   if (request.mode === "navigate") {
     event.respondWith(
       (async () => {
@@ -140,6 +170,8 @@ self.addEventListener("fetch", (event) => {
           if (response && response.ok) {
             await putInCache(STATIC_CACHE, "/", response);
             await putInCache(RUNTIME_CACHE, request, response);
+            const html = await response.clone().text();
+            event.waitUntil(cacheHomeAssetsFromHtml(html));
           }
           return response;
         } catch {
@@ -147,7 +179,7 @@ self.addEventListener("fetch", (event) => {
           if (cachedPage) return cachedPage;
 
           return new Response(
-            "<!doctype html><html lang='fr'><head><meta charset='utf-8'/><meta name='viewport' content='width=device-width,initial-scale=1'/><title>Edmond AI — Hors ligne</title></head><body style='font-family:sans-serif;background:#0f1115;color:#f4f4f5;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center;padding:24px;'><div><h2>Edmond AI — Hors ligne</h2><p>Connectez-vous à internet au moins une fois pour charger l'interface, puis vous pourrez relire vos discussions enregistrées.</p></div></body></html>",
+            "<!doctype html><html lang='fr'><head><meta charset='utf-8'/><meta name='viewport' content='width=device-width,initial-scale=1'/><title>Edmond AI — Hors ligne</title></head><body style='font-family:sans-serif;background:#0f1115;color:#f4f4f5;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;text-align:center;padding:24px;'><div><h2>Edmond AI — Hors ligne</h2><p>Ouvrez l'application une fois avec internet pour charger le cache, puis relisez vos discussions enregistrées.</p></div></body></html>",
             {
               status: 503,
               headers: { "Content-Type": "text/html; charset=utf-8" },
