@@ -89,7 +89,7 @@ async function extractDocxTextClient(file) {
     const zip = await JSZip.loadAsync(buffer);
     const xmlTargets = Object.keys(zip.files)
       .filter((name) =>
-        /^word\/(document|header\d*|footer\d*|footnotes|endnotes)\.xml$/i.test(
+        /^word\/(document|header\d*|footer\d*|footnotes|endnotes)\.xml\$/i.test(
           name
         )
       )
@@ -869,33 +869,36 @@ export default function HomePage() {
       )}
 
       <div className="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
-        <header className="z-20 flex shrink-0 items-center justify-between gap-2 border-b border-zinc-800/80 bg-[#0f1115] px-3 py-2 sm:px-4">
-          <div className="flex min-w-0 items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setSidebarOpen(true)}
-              className="shrink-0 rounded-lg border border-zinc-700 px-2.5 py-1.5 text-sm hover:bg-zinc-800"
-              aria-label="Ouvrir le menu"
-            >
-              ☰
-            </button>
+        <header className="z-20 flex shrink-0 flex-col gap-2 border-b border-zinc-800/80 bg-[#0f1115] px-3 py-2 sm:flex-row sm:items-center sm:justify-between sm:px-4">
+          <div className="flex min-w-0 items-center justify-between gap-2 sm:justify-start">
+            <div className="flex min-w-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(true)}
+                className="shrink-0 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-sm hover:bg-zinc-800"
+                aria-label="Ouvrir le menu"
+              >
+                ☰
+              </button>
+              <h1 className="truncate text-sm font-semibold text-white sm:text-base">
+                Edmond AI
+              </h1>
+            </div>
+
             <button
               type="button"
               onClick={createNewChat}
-              className="shrink-0 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium hover:bg-zinc-800 sm:text-sm"
+              className="shrink-0 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-100 hover:bg-zinc-800 sm:text-sm"
             >
               + Nouveau
             </button>
-            <h1 className="truncate text-sm font-semibold sm:text-base">
-              Edmond AI
-            </h1>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 sm:gap-2 sm:overflow-visible sm:pb-0">
             <button
               type="button"
               onClick={() => setShowHistoryModal(true)}
-              className="shrink-0 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium hover:bg-zinc-800 sm:text-sm"
+              className="shrink-0 whitespace-nowrap rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs font-medium text-zinc-100 hover:bg-zinc-800 sm:text-sm"
             >
               Historique ({savedChatsCount})
             </button>
@@ -906,20 +909,20 @@ export default function HomePage() {
                 if (autoSpeak) stopSpeaking();
                 setAutoSpeak((v) => !v);
               }}
-              className={`shrink-0 rounded-lg border px-2.5 py-1.5 text-xs font-medium sm:text-sm ${
+              className={`shrink-0 whitespace-nowrap rounded-lg border px-2.5 py-1.5 text-xs font-medium sm:text-sm ${
                 autoSpeak
                   ? "border-emerald-600 bg-emerald-950/60 text-emerald-200"
                   : "border-zinc-700 bg-zinc-900 text-zinc-300"
               }`}
             >
-              {autoSpeak ? "🔊 Voix auto: ON" : "🔇 Voix auto: OFF"}
+              {autoSpeak ? "🔊 Auto: ON" : "🔇 Auto: OFF"}
             </button>
 
             <select
               value={languageMode}
               onChange={(e) => setLanguageMode(e.target.value)}
               aria-label="Langue de réponse"
-              className="max-w-[165px] rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-xs text-zinc-100 outline-none sm:text-sm"
+              className="max-w-[130px] shrink-0 rounded-lg border border-zinc-700 bg-zinc-900 px-2 py-1.5 text-xs text-zinc-100 outline-none sm:max-w-[175px] sm:text-sm"
             >
               {LANGUAGES.map((lang) => (
                 <option key={lang.value} value={lang.value}>
@@ -933,8 +936,8 @@ export default function HomePage() {
                 type="text"
                 value={customLanguage}
                 onChange={(e) => setCustomLanguage(e.target.value)}
-                placeholder="Ex: Kirundi..."
-                className="w-28 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs outline-none sm:w-36 sm:text-sm"
+                placeholder="Kirundi..."
+                className="w-24 shrink-0 rounded-lg border border-zinc-700 bg-zinc-900 px-2.5 py-1.5 text-xs outline-none sm:w-36 sm:text-sm"
               />
             )}
           </div>

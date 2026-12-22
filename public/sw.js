@@ -1,4 +1,4 @@
-const CACHE_VERSION = "v5";
+const CACHE_VERSION = "v6";
 const STATIC_CACHE = `edmond-ai-static-${CACHE_VERSION}`;
 const RUNTIME_CACHE = `edmond-ai-runtime-${CACHE_VERSION}`;
 
